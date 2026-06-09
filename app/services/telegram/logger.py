@@ -33,6 +33,60 @@ from app.services.telegram.entity_logger import (
 )
 
 
+async def _ensure_chats_exist_batch(db: AsyncSession, chats: List[Chat]) -> None:
+    """Insert minimal TelegramChat rows for any chats that are not yet in the DB.
+
+    This must be called *before* setting foreign-key fields like
+    ``personal_chat_id`` or ``parent_chat_id`` that reference other rows in the
+    same ``telegram_chats`` table.  Without this guard PostgreSQL raises a
+    ForeignKeyViolationError because the referenced row does not exist yet.
+
+    After inserting the missing rows the function flushes the session so that
+    subsequent SQL statements see the new rows immediately (important for FK
+    checks that happen at statement execution time in PostgreSQL).
+    """
+    if not chats:
+        return
+
+    # Deduplicate by id in case personal_chat and parent_chat share the same id.
+    unique: Dict[int, Chat] = {c.id: c for c in chats}
+    chat_ids = list(unique.keys())
+
+    # autoflush will push any pending inserts before this SELECT, so the result
+    # is always up-to-date with respect to the current transaction.
+    existing_q = await db.execute(
+        select(TelegramChat.id).where(TelegramChat.id.in_(chat_ids))
+    )
+    existing_ids = {row[0] for row in existing_q.all()}
+
+    new_added = False
+    for chat_id, chat in unique.items():
+        if chat_id in existing_ids:
+            continue
+        try:
+            db.add(
+                TelegramChat(
+                    id=chat.id,
+                    type=ChatType(chat.type),
+                    title=chat.title,
+                    username=chat.username,
+                    first_name=chat.first_name,
+                    last_name=chat.last_name,
+                    is_forum=bool(getattr(chat, "is_forum", False)),
+                    is_direct_messages=bool(getattr(chat, "is_direct_messages", False)),
+                )
+            )
+            new_added = True
+        except Exception as exc:
+            logger.error(
+                f"_ensure_chats_exist_batch: failed to add chat {chat.id}: {exc}"
+            )
+
+    # Flush so the INSERTs are visible to the DB before we set FK columns.
+    if new_added:
+        await db.flush()
+
+
 async def log_me(db: AsyncSession, user: UpdateUser) -> None:
     await db.execute(
         update(TelegramUser)
@@ -140,6 +194,14 @@ async def log_chats(db: AsyncSession, chats: Dict[int, Chat]) -> None:
 async def log_new_chat_full_info(
     db: AsyncSession, chat: ChatFullInfo, bot_id: int
 ) -> None:
+    # Ensure personal_chat / parent_chat rows exist before we reference them via FK.
+    ref_chats: List[Chat] = []
+    if chat.personal_chat:
+        ref_chats.append(chat.personal_chat)
+    if chat.parent_chat:
+        ref_chats.append(chat.parent_chat)
+    await _ensure_chats_exist_batch(db, ref_chats)
+
     chat_dict = chat.to_dict()
     other_data = remove_fields(chat_dict, CHAT_EXCLUDED_FIELDS)
 
@@ -167,12 +229,24 @@ async def log_new_chat_full_info(
 
 
 async def log_chat_full_info(db: AsyncSession, chat: ChatFullInfo, bot_id: int) -> None:
+    # Ensure personal_chat / parent_chat rows exist before we reference them via FK.
+    # This must happen before the SELECT below so that autoflush writes the new
+    # rows and makes them visible to the subsequent UPDATE statement.
+    ref_chats: List[Chat] = []
+    if chat.personal_chat:
+        ref_chats.append(chat.personal_chat)
+    if chat.parent_chat:
+        ref_chats.append(chat.parent_chat)
+    await _ensure_chats_exist_batch(db, ref_chats)
+
     existing_chat_q = await db.execute(
         select(TelegramChat).where(TelegramChat.id == chat.id)
     )
     existing_chat = existing_chat_q.scalar_one_or_none()
 
     if existing_chat is None:
+        # log_new_chat_full_info also calls _ensure_chats_exist_batch, but since
+        # we already flushed above that call becomes a cheap no-op.
         await log_new_chat_full_info(db, chat, bot_id)
         return
 
@@ -546,9 +620,7 @@ async def proxy_request(
 
         except httpx.RequestError as e:
             logger.error(e)
-            raise HTTPException(
-                status_code=502, detail="Failed to reach Telegram API"
-            )
+            raise HTTPException(status_code=502, detail="Failed to reach Telegram API")
 
 
 async def proxy_file_request(
@@ -566,9 +638,7 @@ async def proxy_file_request(
         timeout=settings.TELEGRAM_API_REDIRECT_TIMEOUT
     ) as client:
         try:
-            resp = await client.get(
-                telegram_file_url, follow_redirects=True
-            )
+            resp = await client.get(telegram_file_url, follow_redirects=True)
 
             if resp.status_code != 200:
                 return Response(
@@ -596,6 +666,4 @@ async def proxy_file_request(
 
         except httpx.RequestError as e:
             logger.error(e)
-            raise HTTPException(
-                status_code=502, detail="Failed to reach Telegram API"
-            )
+            raise HTTPException(status_code=502, detail="Failed to reach Telegram API")

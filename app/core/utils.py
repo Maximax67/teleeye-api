@@ -91,6 +91,21 @@ async def update_user_bool_field(
 FindType = TypeVar("FindType")
 
 
+def _safe_hasattr(obj: object, name: str) -> bool:
+    """A safer version of hasattr that catches ALL exceptions, not just AttributeError.
+
+    Python's built-in hasattr only suppresses AttributeError. If a property getter
+    raises TypeError (e.g. because it internally instantiates an object without
+    required arguments), hasattr re-raises it. This helper swallows any exception
+    so the caller never sees an unexpected error from an attribute probe.
+    """
+    try:
+        getattr(obj, name)
+        return True
+    except Exception:
+        return False
+
+
 def find_instances(
     obj: object, target_type: Type[FindType], seen: Optional[Set[int]] = None
 ) -> List[FindType]:
@@ -113,7 +128,7 @@ def find_instances(
         for value in obj.values():
             found.extend(find_instances(value, target_type, seen))
 
-    elif isinstance(obj, (list, tuple, set)):
+    elif isinstance(obj, (list, tuple, set, frozenset)):
         for item in obj:
             found.extend(find_instances(item, target_type, seen))
 
@@ -146,14 +161,17 @@ def find_objects_with_attributes(
     seen.add(obj_id)
     results: List[object] = []
 
-    if all(hasattr(obj, attr) for attr in required_attrs):
+    # Use _safe_hasattr so that property getters raising TypeError (e.g. when a
+    # Telegram data-class constructor is triggered without required arguments) do
+    # not propagate out and abort the entire traversal.
+    if all(_safe_hasattr(obj, attr) for attr in required_attrs):
         results.append(obj)
 
     if isinstance(obj, dict):
         for v in obj.values():
             results.extend(find_objects_with_attributes(v, required_attrs, seen))
 
-    elif isinstance(obj, (list, tuple, set)):
+    elif isinstance(obj, (list, tuple, set, frozenset)):
         for item in obj:
             results.extend(find_objects_with_attributes(item, required_attrs, seen))
 

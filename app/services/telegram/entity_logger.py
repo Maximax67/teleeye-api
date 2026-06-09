@@ -47,7 +47,6 @@ from app.db.models.telegram.message import TelegramMessage
 from app.db.models.telegram.file import TelegramFile
 from app.db.models.telegram.user import TelegramUser
 
-
 FILE_TO_TYPE_MAPPING: Dict[Type[TelegramObject], FileType] = {
     PhotoSize: FileType.PHOTO,
     Animation: FileType.ANIMATION,
@@ -116,8 +115,21 @@ def get_file_type(obj: object) -> Optional[FileType]:
     return None
 
 
-def non_empty_cte_data(data: List[Any]) -> List[Any]:
-    return data or [(None,)]
+def non_empty_cte_data(
+    data: List[Any], empty_row: Optional[tuple[None] | tuple[None, None]] = None
+) -> List[Any]:
+    """Return *data* unchanged when non-empty.
+
+    When *data* is empty return a list containing a single placeholder row so
+    that SQLAlchemy's ``values(...)`` clause always receives at least one row.
+
+    For single-column CTEs the default placeholder ``(None,)`` is fine.
+    For multi-column CTEs pass the appropriate placeholder explicitly, e.g.
+    ``empty_row=(None, None)`` for a two-column CTE.
+    """
+    if data:
+        return data
+    return [empty_row if empty_row is not None else (None,)]
 
 
 async def chat_photo_check_entities(
@@ -229,9 +241,16 @@ async def check_entities(
         .cte("input_users")
     )
 
+    # The message CTE has TWO columns — supply a two-element placeholder when
+    # the list is empty to avoid "Wrong number of elements for 2-tuple" errors.
     msg_cte = (
         values(chat_col, msg_col)
-        .data(non_empty_cte_data([(chat_id, msg_id) for chat_id, msg_id in messages]))
+        .data(
+            non_empty_cte_data(
+                [(chat_id, msg_id) for chat_id, msg_id in messages],
+                empty_row=(None, None),
+            )
+        )
         .cte("input_messages")
     )
 
@@ -326,19 +345,37 @@ def collect_entities(
     messages = find_instances(object, Message)
     unique_messages = deduplicate_compound(messages, ("chat_id", "id"))
 
-    files = find_objects_with_attributes(object, ("file_unique_id", "file_id"))
-    unique_files = deduplicate(files, "file_unique_id")
+    raw_files = find_objects_with_attributes(object, ("file_unique_id", "file_id"))
+
+    # Filter to TelegramObject instances whose file_id and file_unique_id are
+    # actual strings.  This guards against class objects, partial structures, or
+    # descriptor objects accidentally matched by find_objects_with_attributes.
+    valid_files: List[Any] = []
+    for f in raw_files:
+        try:
+            if (
+                isinstance(f, TelegramObject)
+                and isinstance(getattr(f, "file_unique_id", None), str)
+                and isinstance(getattr(f, "file_id", None), str)
+            ):
+                valid_files.append(f)
+        except Exception:
+            pass
+
+    unique_files = deduplicate(valid_files, "file_unique_id")
 
     unique_files_json: Dict[str, Dict[str, Any]] = {}
     for file_unique_id, file in unique_files.items():
-        file_type = get_file_type(file)
-        if file_type is None or not isinstance(file, TelegramObject):
-            continue
+        try:
+            file_type = get_file_type(file)
+            if file_type is None:
+                continue
 
-        file_dict = file.to_dict()
-        file_dict["file_type"] = file_type
-
-        unique_files_json[file_unique_id] = file_dict
+            file_dict = file.to_dict()
+            file_dict["file_type"] = file_type
+            unique_files_json[file_unique_id] = file_dict
+        except Exception:
+            pass
 
     return unique_users, unique_chats, unique_messages, unique_files_json
 
