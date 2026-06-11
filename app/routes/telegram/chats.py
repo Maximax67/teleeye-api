@@ -59,6 +59,7 @@ def _parse_chat_types(chat_types: Optional[str]) -> List[ChatType]:
     """Parse comma-separated chat type string into a list of ChatType enums."""
     if not chat_types:
         return []
+
     result = []
     for ct in chat_types.split(","):
         ct = ct.strip()
@@ -66,6 +67,7 @@ def _parse_chat_types(chat_types: Optional[str]) -> List[ChatType]:
             result.append(ChatType(ct))
         except ValueError:
             pass
+
     return result
 
 
@@ -82,18 +84,9 @@ def _parse_chat_types(chat_types: Optional[str]) -> List[ChatType]:
 async def list_accessible_chats(
     request: Request,
     response: Response,
-    bots: Optional[str] = Query(
-        None,
-        description="Comma-separated bot IDs. If provided, only chats where these bots have messages are included.",
-    ),
-    chat_types: Optional[str] = Query(
-        None,
-        description="Comma-separated chat types to filter: private,group,supergroup,channel",
-    ),
-    search: Optional[str] = Query(
-        None,
-        description="Search in chat title, username or name (case-insensitive)",
-    ),
+    bots: Optional[str] = Query(None),
+    chat_types: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
     current_user: AuthorizedUser = Depends(require_authorization),
     db: AsyncSession = Depends(get_db),
     params: Params = Depends(),
@@ -111,13 +104,12 @@ async def list_accessible_chats(
     tc = TelegramChat
     rm = ReadMessages
 
-    # ── Build subquery for latest message per chat ──────────────────────────
+    # Build subquery for latest message per chat
     last_msg_sub_stmt = select(
         bm.chat_id.label("chat_id"),
         func.max(bm.message_id).label("last_message_id"),
     )
 
-    # User/bot access filter
     if requested_bot_ids:
         last_msg_sub_stmt = last_msg_sub_stmt.where(bm.bot_id.in_(requested_bot_ids))
     elif not is_admin:
@@ -125,7 +117,6 @@ async def list_accessible_chats(
             ub.user_id == current_user.id
         )
 
-    # Chat type / search filter applied to the subquery so the count is accurate
     if valid_chat_types or search_term:
         last_msg_sub_stmt = last_msg_sub_stmt.join(
             TelegramChat, TelegramChat.id == bm.chat_id
@@ -159,7 +150,14 @@ async def list_accessible_chats(
     stmt = (
         select(tc, last_msg, rm.message_thread_id, rm.message_id)
         .join(last_msg_sub, last_msg_sub.c.chat_id == tc.id)
-        .join(last_msg, last_msg.id == last_msg_sub.c.last_message_id)
+        # FIX: join on BOTH id AND chat_id to prevent cross-chat duplicates
+        .join(
+            last_msg,
+            and_(
+                last_msg.id == last_msg_sub.c.last_message_id,
+                last_msg.chat_id == last_msg_sub.c.chat_id,
+            ),
+        )
         .outerjoin(rm, and_(rm.chat_id == tc.id, rm.user_id == current_user.id))
         .options(
             joinedload(last_msg.from_user),
@@ -173,15 +171,23 @@ async def list_accessible_chats(
 
     rows = (await db.execute(stmt)).all()
 
+    # Build read_messages map (one entry per chat since PK is (user_id, chat_id))
     chat_read_map: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+    seen_chats: set[int] = set()
     for chat, _, thread_id, msg_id in rows:
-        if thread_id is not None:
+        if chat.id not in seen_chats and thread_id is not None:
             chat_read_map[chat.id].append(
                 {"message_thread_id": thread_id, "message_id": msg_id}
             )
+        seen_chats.add(chat.id)
 
+    # Deduplicate rows by chat id (safety net)
+    seen_chat_ids: set[int] = set()
     items: List[Dict[str, Any]] = []
     for chat, message, *_ in rows:
+        if chat.id in seen_chat_ids:
+            continue
+        seen_chat_ids.add(chat.id)
         chat_dict = chat.to_dict()
         chat_dict["last_message"] = serialize_message(message)
         chat_dict["read_messages"] = chat_read_map.get(chat.id, [])
@@ -208,9 +214,7 @@ async def get_chat_info(
     chat_id: int,
     request: Request,
     response: Response,
-    bots: Optional[str] = Query(
-        None, description="Comma-separated bot IDs to filter the last message by"
-    ),
+    bots: Optional[str] = Query(None),
     current_user: AuthorizedUser = Depends(require_authorization),
     db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
@@ -241,7 +245,13 @@ async def get_chat_info(
     stmt = (
         select(tc, last_msg, rm.message_thread_id, rm.message_id)
         .join(last_msg_sub, last_msg_sub.c.chat_id == tc.id)
-        .join(last_msg, last_msg.id == last_msg_sub.c.last_message_id)
+        .join(
+            last_msg,
+            and_(
+                last_msg.id == last_msg_sub.c.last_message_id,
+                last_msg.chat_id == last_msg_sub.c.chat_id,
+            ),
+        )
         .outerjoin(rm, and_(rm.chat_id == tc.id, rm.user_id == current_user.id))
         .options(
             joinedload(last_msg.from_user),
@@ -258,11 +268,12 @@ async def get_chat_info(
             status_code=404, detail="Chat not found or no accessible messages"
         )
 
-    read_messages = [
-        {"message_thread_id": thread_id, "message_id": msg_id}
-        for _, _, thread_id, msg_id in rows
-        if thread_id is not None
-    ]
+    read_messages = []
+    seen_threads: set[int] = set()
+    for _, _, thread_id, msg_id in rows:
+        if thread_id is not None and thread_id not in seen_threads:
+            read_messages.append({"message_thread_id": thread_id, "message_id": msg_id})
+            seen_threads.add(thread_id)
 
     chat, message, *_ = rows[0]
     chat_dict: Dict[str, Any] = chat.to_dict()
@@ -289,7 +300,7 @@ async def get_chat_avatar(
     chat_id: int,
     request: Request,
     response: Response,
-    bot_id: Optional[int] = Query(None, description="Bot ID to fetch chat info"),
+    bot_id: Optional[int] = Query(None),
     current_user: AuthorizedUser = Depends(require_authorization),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
@@ -330,21 +341,11 @@ async def list_chat_messages_cursor(
     chat_id: int,
     request: Request,
     response: Response,
-    bots: Optional[str] = Query(
-        None, description="Comma-separated bot ids to filter by."
-    ),
+    bots: Optional[str] = Query(None),
     message_thread_id: Optional[int] = Query(None, ge=1),
-    limit: int = Query(
-        50, ge=1, le=200, description="Max number of messages to return"
-    ),
-    before_id: Optional[int] = Query(
-        None,
-        description="Fetch messages with message_id < before_id (load older). Mutually exclusive with after_id.",
-    ),
-    after_id: Optional[int] = Query(
-        None,
-        description="Fetch messages with message_id > after_id in ascending order (load newer). Mutually exclusive with before_id.",
-    ),
+    limit: int = Query(50, ge=1, le=200),
+    before_id: Optional[int] = Query(None),
+    after_id: Optional[int] = Query(None),
     current_user: AuthorizedUser = Depends(require_authorization),
     db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
@@ -363,8 +364,12 @@ async def list_chat_messages_cursor(
     ub = UserBot
 
     join_condition = and_(bm.chat_id == tm.chat_id, bm.message_id == tm.id)
+
+    # use distinct() to prevent duplicate messages when a chat is seen by
+    # multiple bots that the user owns
     base_stmt = (
         select(tm)
+        .distinct()
         .join(bm, join_condition)
         .where(bm.chat_id == chat_id)
         .options(
@@ -387,7 +392,7 @@ async def list_chat_messages_cursor(
     if after_id is not None:
         stmt = base_stmt.where(tm.id > after_id).order_by(tm.id.asc()).limit(limit + 1)
         result = await db.execute(stmt)
-        messages = result.scalars().all()
+        messages = result.scalars().unique().all()
 
         has_more_newer = len(messages) > limit
         if has_more_newer:
@@ -411,7 +416,7 @@ async def list_chat_messages_cursor(
 
         stmt = stmt.order_by(tm.id.desc()).limit(limit + 1)
         result = await db.execute(stmt)
-        messages = result.scalars().all()
+        messages = result.scalars().unique().all()
 
         if not messages:
             raise HTTPException(
@@ -491,7 +496,6 @@ async def mark_chat_read(
         exists().where(
             rm.user_id == current_user.id,
             rm.chat_id == chat_id,
-            rm.message_thread_id == thread_id,
         )
     )
     existing_row = (await db.execute(existing_q)).scalar()
@@ -502,9 +506,8 @@ async def mark_chat_read(
             .where(
                 rm.user_id == current_user.id,
                 rm.chat_id == chat_id,
-                rm.message_thread_id == thread_id,
             )
-            .values(message_id=final_message_id)
+            .values(message_id=final_message_id, message_thread_id=thread_id)
         )
         await db.execute(upd_stmt)
     else:
@@ -580,9 +583,7 @@ async def list_chat_threads(
     chat_id: int,
     request: Request,
     response: Response,
-    bots: Optional[str] = Query(
-        None, description="Comma-separated bot IDs to filter by"
-    ),
+    bots: Optional[str] = Query(None),
     current_user: AuthorizedUser = Depends(require_authorization),
     db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
@@ -598,10 +599,10 @@ async def list_chat_threads(
 
     # Build base query for messages in this chat
     join_condition = and_(bm.chat_id == tm.chat_id, bm.message_id == tm.id)
+
+    # Use distinct() to deduplicate messages seen by multiple bots
     base_stmt = (
-        select(tm)
-        .join(bm, join_condition)
-        .where(bm.chat_id == chat_id)
+        select(tm).distinct().join(bm, join_condition).where(bm.chat_id == chat_id)
     )
 
     if requested_bot_ids:
@@ -611,10 +612,11 @@ async def list_chat_threads(
             ub.user_id == current_user.id
         )
 
-    # Get all messages with thread_id
-    thread_stmt = base_stmt.where(tm.message_thread_id.isnot(None)).options(*get_message_options())
+    thread_stmt = base_stmt.where(tm.message_thread_id.isnot(None)).options(
+        *get_message_options()
+    )
     result = await db.execute(thread_stmt)
-    messages = result.scalars().all()
+    messages = result.scalars().unique().all()
 
     if not messages:
         return {"items": []}
@@ -625,31 +627,33 @@ async def list_chat_threads(
         thread_id = msg.message_thread_id or 1
         threads_map[thread_id].append(msg)
 
-    # Build thread items with latest message and read status
+    # Fetch all read statuses for this chat in a single query (was N+1)
+    read_stmt = select(rm.message_thread_id, rm.message_id).where(
+        rm.user_id == current_user.id,
+        rm.chat_id == chat_id,
+    )
+    read_results = await db.execute(read_stmt)
+    read_map: Dict[int, int] = {
+        thread_id: msg_id for thread_id, msg_id in read_results.all()
+    }
+
     items: List[Dict[str, Any]] = []
     for thread_id, thread_messages in threads_map.items():
         # Sort by message_id descending to get the latest
         thread_messages.sort(key=lambda m: m.id, reverse=True)
         latest_msg = thread_messages[0]
 
-        # Get read status for this thread
-        read_stmt = select(rm.message_id).where(
-            rm.user_id == current_user.id,
-            rm.chat_id == chat_id,
-            rm.message_thread_id == thread_id,
-        )
-        read_result = await db.execute(read_stmt)
-        read_message_id = read_result.scalar_one_or_none() or 0
-
-        # Count unread messages in this thread
+        read_message_id = read_map.get(thread_id, 0)
         unread_count = sum(1 for m in thread_messages if m.id > read_message_id)
 
-        items.append({
-            "thread_id": thread_id,
-            "last_message": serialize_message(latest_msg),
-            "unread_count": unread_count,
-            "message_count": len(thread_messages),
-        })
+        items.append(
+            {
+                "thread_id": thread_id,
+                "last_message": serialize_message(latest_msg),
+                "unread_count": unread_count,
+                "message_count": len(thread_messages),
+            }
+        )
 
     # Sort by latest message date descending
     items.sort(key=lambda x: x["last_message"]["date"], reverse=True)
