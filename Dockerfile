@@ -1,5 +1,5 @@
 # ===== Stage 1: Build frontend =====
-FROM node:20-alpine AS frontend-builder
+FROM node:22-alpine AS frontend-builder
 
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
