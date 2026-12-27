@@ -12,7 +12,7 @@ bcrypt<4
 email-validator
 httpx
 user_agents
-sqlalchemy
+sqlalchemy[asyncio]
 alembic
 asyncpg
 python-telegram-bot
