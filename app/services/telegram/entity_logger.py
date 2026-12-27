@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Type
 from sqlalchemy import (
     BigInteger,
@@ -300,7 +301,20 @@ async def check_entities(
         .outerjoin(
             tm, (tm.chat_id == msg_cte.c.chat_id) & (tm.id == msg_cte.c.message_id)
         )
-        .outerjoin(bm, (bm.message_id == msg_cte.c.message_id) & (bm.bot_id == bot_id))
+        # A Telegram message id is only unique *within a chat* (private chats and
+        # basic groups share a per-bot counter, supergroups/channels have their own
+        # per-chat counters), so the bot link MUST be matched on the full
+        # (chat_id, message_id) key. Matching on message_id alone made a new
+        # message look "already linked" whenever the bot had once seen the same id
+        # in another chat; the message was stored but never linked to the bot and
+        # therefore never listed by any endpoint (or, with several matches, the
+        # duplicated rows made the whole insert fail).
+        .outerjoin(
+            bm,
+            (bm.chat_id == msg_cte.c.chat_id)
+            & (bm.message_id == msg_cte.c.message_id)
+            & (bm.bot_id == bot_id),
+        )
     )
 
     file_query = (
@@ -636,11 +650,13 @@ async def bulk_insert_files(db: AsyncSession, files: List[Dict[str, Any]]) -> No
 async def bulk_insert_bot_messages(
     db: AsyncSession, data: List[Tuple[int, int]], bot_id: int
 ) -> None:
+    now = datetime.now(timezone.utc)
     chat_dicts = [
         {
             "bot_id": bot_id,
             "chat_id": chat_id,
             "message_id": message_id,
+            "timestamp": now,
         }
         for chat_id, message_id in data
     ]

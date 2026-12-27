@@ -21,7 +21,7 @@ from telegram.error import TelegramError
 
 from app.core.crypto import crypto
 from app.core.settings import settings
-from app.core.limiter import limiter
+from app.core.limiter import configured, limiter
 from app.core.logger import logger
 from app.db.models.telegram.bot import Bot
 from app.db.models.telegram.bot_webhook import BotWebhook
@@ -816,7 +816,7 @@ async def delete_webhook(
         401: common_responses[401],
     },
 )
-@limiter.limit("60/minute")
+@limiter.limit(configured("RATE_LIMIT_WEBHOOK"))
 async def handle_update(
     bot_id: int,
     request: Request,
@@ -853,8 +853,13 @@ async def handle_update(
             await update_message(db, updated_message, bot_id, skip_log=True)
 
         await db.commit()
-    except Exception as e:
-        logger.error(e)
+    except Exception:
+        # Never lose an update silently: keep the full traceback, and roll the
+        # session back so a failed flush cannot poison anything that runs after it.
+        # (We still answer 200 below so Telegram does not endlessly redeliver a
+        # poisonous update and stall the bot's queue.)
+        logger.exception("Failed to log update for bot %s", bot_id)
+        await db.rollback()
 
     if webhook.redirect_url:
         url = crypto.decrypt_data(webhook.redirect_url, CryptoInfo.WEBHOOK_URL)

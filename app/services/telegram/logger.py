@@ -401,7 +401,7 @@ async def log_telegram_request(
             for original, new_id in copied_messages:
                 msg_dict = original.to_dict()
 
-                del msg_dict["edit_date"]
+                msg_dict.pop("edit_date", None)
                 msg_dict["message_id"] = new_id
                 msg_dict["chat"]["id"] = chat_id
 
@@ -509,7 +509,7 @@ async def log_telegram_request(
 
         msg_dict = original_msg.to_dict()
 
-        del msg_dict["edit_date"]
+        msg_dict.pop("edit_date", None)
         msg_dict["message_id"] = copied_id
         msg_dict["chat"]["id"] = chat_id
 
@@ -525,11 +525,20 @@ async def log_telegram_request(
         if req.get("caption_entities"):
             msg_dict["caption_entities"] = req["caption_entities"]
 
-        if req.get("show_caption_above_media"):
-            msg_dict = req["show_caption_above_media"]
+        # NB: these used to *replace* msg_dict with the request value, which turned
+        # the whole logged message into garbage (or crashed de_json).
+        if req.get("show_caption_above_media") in (True, "true", "True", 1, "1"):
+            msg_dict["show_caption_above_media"] = True
 
-        if req.get("reply_markup"):
-            msg_dict = req["reply_markup"]
+        reply_markup = req.get("reply_markup")
+        if isinstance(reply_markup, str):
+            try:
+                reply_markup = json.loads(reply_markup)
+            except ValueError:
+                reply_markup = None
+
+        if isinstance(reply_markup, dict) and reply_markup:
+            msg_dict["reply_markup"] = reply_markup
 
         json_msg = Message.de_json(msg_dict)
         db_msg = make_message_db_object(json_msg)
@@ -605,8 +614,11 @@ async def proxy_request(
                             db, merged_request, result, method, bot_id, token
                         )
                         await db.commit()
-                except Exception as e:
-                    logger.error(e)
+                except Exception:
+                    logger.exception(
+                        "Failed to log response of %s for bot %s", method, bot_id
+                    )
+                    await db.rollback()
 
             headers = {
                 k: v
@@ -631,7 +643,7 @@ async def proxy_file_request(
     await verify_token(db, token)
 
     telegram_file_url = (
-        f"{settings.TELEGRAM_API_FILE_URL}{token}/" f"{file_path.lstrip('/')}"
+        f"{settings.TELEGRAM_API_FILE_URL}{token}/{file_path.lstrip('/')}"
     )
 
     async with httpx.AsyncClient(

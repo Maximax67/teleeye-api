@@ -1,3 +1,8 @@
 ruff
 mypy
 types-passlib
+# tests
+pytest
+aiosqlite
+pixeltable-pgserver
+psycopg2-binary

@@ -26,6 +26,18 @@ class Settings(BaseSettings):
     MAX_USER_BOTS: int = 10
     MAX_USER_BOT_LINKS: int = 30
 
+    # Rate limits use slowapi syntax. The ones below are keyed per user (verified JWT
+    # subject, falling back to the client IP); auth endpoints keep their strict per-IP limits.
+    RATE_LIMIT_READ: str = "600/minute"
+    RATE_LIMIT_FILES: str = "600/minute"
+    RATE_LIMIT_SEND: str = "30/minute"
+    # Telegram delivers the updates of *all* bots from a handful of IP addresses, so this one
+    # is keyed per IP and must be generous (it used to be a fixed 60/minute, after which
+    # Telegram got 429 and held the updates back).
+    RATE_LIMIT_WEBHOOK: str = "600/minute"
+    # Viewers (read-only bot links) may send messages as well when True.
+    VIEWERS_CAN_SEND: bool = False
+
     OTP_LENGTH: int = 6
     OTP_TTL: int = 60
 

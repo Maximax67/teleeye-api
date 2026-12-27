@@ -1,6 +1,13 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
-from sqlalchemy import BigInteger, DateTime, ForeignKey, ForeignKeyConstraint, func
+from sqlalchemy import (
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
@@ -17,6 +24,10 @@ class BotMessage(Base):
             ["telegram_messages.chat_id", "telegram_messages.id"],
             ondelete="CASCADE",
         ),
+        # The primary key starts with bot_id; visibility checks and paging filter by
+        # (chat_id, message_id) first.
+        Index("ix_bot_messages_chat_id_message_id", "chat_id", "message_id"),
+        Index("ix_bot_messages_timestamp", "timestamp"),
     )
 
     bot_id: Mapped[int] = mapped_column(
@@ -27,8 +38,11 @@ class BotMessage(Base):
     )
     chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     message_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Assigned in Python at insert time (not the database's transaction clock), so that
+    # "changed since" queries compare against the moment the row was actually written.
     timestamp: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
         server_default=func.now(),
         nullable=False,
     )

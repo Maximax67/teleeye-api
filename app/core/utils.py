@@ -1,6 +1,7 @@
 import asyncio
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time as dt_time, timedelta, timezone
+from enum import Enum
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Type, TypeVar
 from fastapi import HTTPException, Request
 from sqlalchemy import delete, select
@@ -106,6 +107,13 @@ def _safe_hasattr(obj: object, name: str) -> bool:
         return False
 
 
+# Primitives contain no Telegram objects, and walking them is not harmless: ``float.imag``
+# builds a *new* float on every access, so for a message carrying a float (a location, a venue)
+# the attribute walks below never ended and failed with a RecursionError - the whole update
+# was lost.
+_ATOMIC = (str, bytes, bytearray, int, float, complex, date, dt_time, timedelta, Enum)
+
+
 def find_instances(
     obj: object, target_type: Type[FindType], seen: Optional[Set[int]] = None
 ) -> List[FindType]:
@@ -118,6 +126,9 @@ def find_instances(
 
     seen.add(obj_id)
     found: List[FindType] = []
+
+    if obj is None or isinstance(obj, _ATOMIC):
+        return found
 
     # If the object itself is the type we want
     if isinstance(obj, target_type):
@@ -160,6 +171,9 @@ def find_objects_with_attributes(
 
     seen.add(obj_id)
     results: List[object] = []
+
+    if obj is None or isinstance(obj, _ATOMIC):
+        return results
 
     # Use _safe_hasattr so that property getters raising TypeError (e.g. when a
     # Telegram data-class constructor is triggered without required arguments) do

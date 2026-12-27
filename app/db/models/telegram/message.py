@@ -20,7 +20,20 @@ if TYPE_CHECKING:
 
 class TelegramMessage(Base):
     __tablename__ = "telegram_messages"
-    __table_args__ = (Index("ix_chat_id_message_type", "chat_id", "message_type"),)
+    __table_args__ = (
+        Index("ix_chat_id_message_type", "chat_id", "message_type"),
+        # The primary key is (id, chat_id), which cannot serve "messages of one chat
+        # ordered by id" - these two can (all-chat and per-thread paging).
+        Index("ix_telegram_messages_chat_id_id", "chat_id", "id"),
+        Index(
+            "ix_telegram_messages_chat_thread_id",
+            "chat_id",
+            "message_thread_id",
+            "id",
+        ),
+        # "chats changed since" (sync) looks at recently edited messages.
+        Index("ix_telegram_messages_edit_date", "edit_date"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     chat_id: Mapped[int] = mapped_column(

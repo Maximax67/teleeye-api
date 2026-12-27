@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.limiter import limiter
+from app.core.limiter import configured, limiter, user_or_ip_key
 from app.core.logger import logger
 from app.core.dependencies import require_authorization
 from app.db.models.telegram.bot import Bot
@@ -29,7 +29,7 @@ common_responses: Dict[Union[int, str], Dict[str, Any]] = {
 
 
 @router.get("/{user_id}/avatar", responses=common_responses)
-@limiter.limit("15/minute")
+@limiter.limit(configured("RATE_LIMIT_FILES"), key_func=user_or_ip_key)
 async def get_user_avatar(
     user_id: int,
     request: Request,
@@ -100,4 +100,8 @@ async def get_user_avatar(
         logger.error(f"Failed to download avatar for user {user_id}: {e}")
         raise HTTPException(status_code=502, detail="Telegram API Error")
 
-    return Response(content=bytes(avatar_bytes), media_type="image/jpeg")
+    return Response(
+        content=bytes(avatar_bytes),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )

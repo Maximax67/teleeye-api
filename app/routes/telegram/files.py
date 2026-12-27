@@ -1,8 +1,9 @@
+import mimetypes
 from typing import Any, Dict, Optional, Union
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.limiter import limiter
+from app.core.limiter import configured, limiter, user_or_ip_key
 from app.core.logger import logger
 from app.core.dependencies import require_authorization
 from app.db.session import get_db
@@ -39,7 +40,7 @@ common_responses: Dict[Union[int, str], Dict[str, Any]] = {
     "/{file_unique_id}",
     responses=common_responses,
 )
-@limiter.limit("5/minute")
+@limiter.limit(configured("RATE_LIMIT_FILES"), key_func=user_or_ip_key)
 async def get_file(
     file_unique_id: str,
     request: Request,
@@ -60,9 +61,19 @@ async def get_file(
         raise HTTPException(status_code=502, detail="Telegram API error")
 
     file_bytes = await file.download_as_bytearray()
-    media_type = bot_file.file.mime_type or "application/octet-stream"
+    # Photos and stickers carry no mime type in the Bot API: take it from Telegram's file path.
+    media_type = (
+        bot_file.file.mime_type
+        or mimetypes.guess_type(file.file_path or "")[0]
+        or "application/octet-stream"
+    )
 
-    return Response(content=bytes(file_bytes), media_type=media_type)
+    return Response(
+        content=bytes(file_bytes),
+        media_type=media_type,
+        # file_unique_id identifies the content for good.
+        headers={"Cache-Control": "private, max-age=31536000, immutable"},
+    )
 
 
 @router.get(
@@ -70,7 +81,7 @@ async def get_file(
     responses=common_responses,
     response_model=FileInfoResponse,
 )
-@limiter.limit("5/minute")
+@limiter.limit(configured("RATE_LIMIT_FILES"), key_func=user_or_ip_key)
 async def get_file_info(
     file_unique_id: str,
     request: Request,
