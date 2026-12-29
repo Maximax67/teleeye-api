@@ -1,8 +1,11 @@
-from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Type
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
+
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CompoundSelect,
     String,
     case,
     cast,
@@ -27,13 +30,14 @@ from telegram import (
     PhotoSize,
     Sticker,
     TelegramObject,
-    User as UpdateUser,
     Video,
     VideoNote,
     Voice,
 )
+from telegram import User as UpdateUser
 
 from app.core.enums import ChatType, EntityCheckResultType, FileType, MessageType
+from app.core.logger import logger
 from app.core.utils import (
     deduplicate,
     deduplicate_compound,
@@ -41,14 +45,14 @@ from app.core.utils import (
     find_objects_with_attributes,
     remove_fields,
 )
-from app.db.models.telegram.bot_message import BotMessage
 from app.db.models.telegram.bot_file import BotFile
+from app.db.models.telegram.bot_message import BotMessage
 from app.db.models.telegram.chat import TelegramChat
-from app.db.models.telegram.message import TelegramMessage
 from app.db.models.telegram.file import TelegramFile
+from app.db.models.telegram.message import TelegramMessage
 from app.db.models.telegram.user import TelegramUser
 
-FILE_TO_TYPE_MAPPING: Dict[Type[TelegramObject], FileType] = {
+FILE_TO_TYPE_MAPPING: dict[type[TelegramObject], FileType] = {
     PhotoSize: FileType.PHOTO,
     Animation: FileType.ANIMATION,
     Audio: FileType.AUDIO,
@@ -60,7 +64,7 @@ FILE_TO_TYPE_MAPPING: Dict[Type[TelegramObject], FileType] = {
     PassportFile: FileType.PASSPORT,
 }
 
-FILE_EXCLUDED_FIELDS: Set[str] = {
+FILE_EXCLUDED_FIELDS: set[str] = {
     "file_unique_id",
     "file_id",
     "file_size",
@@ -68,7 +72,7 @@ FILE_EXCLUDED_FIELDS: Set[str] = {
     "file_type",
 }
 
-CHAT_EXCLUDED_FIELDS: Set[str] = {
+CHAT_EXCLUDED_FIELDS: set[str] = {
     "id",
     "type",
     "title",
@@ -83,7 +87,7 @@ CHAT_EXCLUDED_FIELDS: Set[str] = {
     "photo",
 }
 
-MESSAGE_TYPE_ATTRIBUTE_MAP: Dict[str, MessageType] = {
+MESSAGE_TYPE_ATTRIBUTE_MAP: dict[str, MessageType] = {
     "text": MessageType.TEXT,
     "animation": MessageType.ANIMATION,
     "audio": MessageType.AUDIO,
@@ -108,7 +112,7 @@ MESSAGE_TYPE_ATTRIBUTE_MAP: Dict[str, MessageType] = {
 }
 
 
-def get_file_type(obj: object) -> Optional[FileType]:
+def get_file_type(obj: object) -> FileType | None:
     for cls, file_type in FILE_TO_TYPE_MAPPING.items():
         if isinstance(obj, cls):
             return file_type
@@ -117,8 +121,8 @@ def get_file_type(obj: object) -> Optional[FileType]:
 
 
 def non_empty_cte_data(
-    data: List[Any], empty_row: Optional[tuple[None] | tuple[None, None]] = None
-) -> List[Any]:
+    data: list[Any], empty_row: tuple[None] | tuple[None, None] | None = None
+) -> list[Any]:
     """Return *data* unchanged when non-empty.
 
     When *data* is empty return a list containing a single placeholder row so
@@ -135,7 +139,7 @@ def non_empty_cte_data(
 
 async def chat_photo_check_entities(
     db: AsyncSession, chat_photo: ChatPhoto, bot_id: int
-) -> List[Tuple[str, bool, bool]]:
+) -> list[tuple[str, bool, bool]]:
     file_col = column("file_unique_id", String)
     file_cte = (
         values(file_col)
@@ -168,12 +172,12 @@ async def chat_photo_check_entities(
 
 async def insert_chat_photo_entities(
     db: AsyncSession,
-    files: List[Tuple[str, bool, bool]],
-    bot_files: Dict[str, str],
+    files: list[tuple[str, bool, bool]],
+    bot_files: dict[str, str],
     bot_id: int,
 ) -> None:
-    files_json: List[Dict[str, str]] = []
-    insert_bot_files: List[Tuple[str, str]] = []
+    files_json: list[dict[str, str]] = []
+    insert_bot_files: list[tuple[str, str]] = []
 
     for file_id, is_exists, is_bot_relation in files:
         if not is_exists:
@@ -199,7 +203,7 @@ async def insert_chat_photo_entities(
 async def insert_chat_photo_if_not_exist(
     db: AsyncSession, photo: ChatPhoto, bot_id: int
 ) -> None:
-    bot_files: Dict[str, str] = {
+    bot_files: dict[str, str] = {
         photo.small_file_unique_id: photo.small_file_id,
         photo.big_file_unique_id: photo.big_file_id,
     }
@@ -211,17 +215,17 @@ async def check_entities(
     db: AsyncSession,
     chat_ids: Iterable[int],
     user_ids: Iterable[int],
-    messages: Iterable[Tuple[int, int]],
+    messages: Iterable[tuple[int, int]],
     file_ids: Iterable[str],
     bot_id: int,
-) -> List[
-    Tuple[
-        Optional[int],
-        Optional[int],
-        Optional[int],
-        Optional[str],
+) -> list[
+    tuple[
+        int | None,
+        int | None,
+        int | None,
+        str | None,
         bool,
-        Optional[bool],
+        bool | None,
         int,
     ]
 ]:
@@ -335,20 +339,22 @@ async def check_entities(
         )
     )
 
-    full_query = chat_query.union_all(user_query, msg_query, file_query)
+    # the four queries give different column types: tell mypy the rows are not plain objects
+    full_query: CompoundSelect[*tuple[Any, ...]] = chat_query.union_all(
+        user_query, msg_query, file_query
+    )
     result = await db.execute(full_query)
-    data = [tuple(row) for row in result.all()]
 
-    return data
+    return [tuple(row) for row in result.all()]
 
 
 def collect_entities(
     object: Any,
-) -> Tuple[
-    Dict[int, UpdateUser],
-    Dict[int, Chat],
-    Dict[Tuple[int, int], Message],
-    Dict[str, Dict[str, Any]],
+) -> tuple[
+    dict[int, UpdateUser],
+    dict[int, Chat],
+    dict[tuple[int, int], Message],
+    dict[str, dict[str, Any]],
 ]:
     users = find_instances(object, UpdateUser)
     unique_users = deduplicate(users, "id")
@@ -364,7 +370,7 @@ def collect_entities(
     # Filter to TelegramObject instances whose file_id and file_unique_id are
     # actual strings.  This guards against class objects, partial structures, or
     # descriptor objects accidentally matched by find_objects_with_attributes.
-    valid_files: List[Any] = []
+    valid_files: list[Any] = []
     for f in raw_files:
         try:
             if (
@@ -374,11 +380,11 @@ def collect_entities(
             ):
                 valid_files.append(f)
         except Exception:
-            pass
+            logger.exception("Skipped a file object that could not be read")
 
     unique_files = deduplicate(valid_files, "file_unique_id")
 
-    unique_files_json: Dict[str, Dict[str, Any]] = {}
+    unique_files_json: dict[str, dict[str, Any]] = {}
     for file_unique_id, file in unique_files.items():
         try:
             file_type = get_file_type(file)
@@ -389,7 +395,9 @@ def collect_entities(
             file_dict["file_type"] = file_type
             unique_files_json[file_unique_id] = file_dict
         except Exception:
-            pass
+            logger.exception(
+                "Skipped file %s: it could not be serialised", file_unique_id
+            )
 
     return unique_users, unique_chats, unique_messages, unique_files_json
 
@@ -505,7 +513,7 @@ def get_message_type(message: Message) -> MessageType:
     return MessageType.SERVICE
 
 
-def get_message_excluded_fields(message: Message) -> Set[str]:
+def get_message_excluded_fields(message: Message) -> set[str]:
     excluded_fields = {
         "message_id",
         "chat",
@@ -583,7 +591,7 @@ def make_message_db_object(message: Message) -> TelegramMessage:
     )
 
 
-def bulk_prepare_messages(messages: List[Message]) -> List[Dict[str, Any]]:
+def bulk_prepare_messages(messages: list[Message]) -> list[dict[str, Any]]:
     return [
         {
             "id": msg.id,
@@ -618,13 +626,13 @@ def bulk_prepare_messages(messages: List[Message]) -> List[Dict[str, Any]]:
     ]
 
 
-async def bulk_insert_messages(db: AsyncSession, messages: List[Message]) -> None:
+async def bulk_insert_messages(db: AsyncSession, messages: list[Message]) -> None:
     dicts = bulk_prepare_messages(messages)
     stmt = insert(TelegramMessage).values(dicts)
     await db.execute(stmt)
 
 
-def bulk_prepare_files(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def bulk_prepare_files(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
             "file_unique_id": file["file_unique_id"],
@@ -641,16 +649,16 @@ def bulk_prepare_files(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     ]
 
 
-async def bulk_insert_files(db: AsyncSession, files: List[Dict[str, Any]]) -> None:
+async def bulk_insert_files(db: AsyncSession, files: list[dict[str, Any]]) -> None:
     dicts = bulk_prepare_files(files)
     stmt = insert(TelegramFile).values(dicts)
     await db.execute(stmt)
 
 
 async def bulk_insert_bot_messages(
-    db: AsyncSession, data: List[Tuple[int, int]], bot_id: int
+    db: AsyncSession, data: list[tuple[int, int]], bot_id: int
 ) -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     chat_dicts = [
         {
             "bot_id": bot_id,
@@ -667,7 +675,7 @@ async def bulk_insert_bot_messages(
 
 
 async def bulk_insert_bot_files(
-    db: AsyncSession, data: List[Tuple[str, str]], bot_id: int
+    db: AsyncSession, data: list[tuple[str, str]], bot_id: int
 ) -> None:
     chat_dicts = [
         {
@@ -685,7 +693,7 @@ async def bulk_insert_bot_files(
 
 async def log_object(
     db: AsyncSession, object: Any, bot_id: int
-) -> Tuple[bool, bool, bool, bool, bool, bool]:
+) -> tuple[bool, bool, bool, bool, bool, bool]:
     unique_users, unique_chats, unique_messages, unique_files_json = collect_entities(
         object
     )
@@ -698,12 +706,12 @@ async def log_object(
         db, chat_ids, user_ids, message_ids, files_ids, bot_id
     )
 
-    new_users: List[UpdateUser] = []
-    new_chats: List[Chat] = []
-    new_messages: List[Message] = []
-    new_bot_messages: List[Tuple[int, int]] = []
-    new_files: List[Dict[str, Any]] = []
-    new_bot_files: List[Tuple[str, str]] = []
+    new_users: list[UpdateUser] = []
+    new_chats: list[Chat] = []
+    new_messages: list[Message] = []
+    new_bot_messages: list[tuple[int, int]] = []
+    new_files: list[dict[str, Any]] = []
+    new_bot_files: list[tuple[str, str]] = []
 
     for (
         chat_id,
@@ -742,15 +750,14 @@ async def log_object(
 
             continue
 
-        if entity_type == EntityCheckResultType.FILE.value:
-            if file_unique_id:
-                file_obj = unique_files_json[file_unique_id]
-                if not exists:
-                    new_files.append(file_obj)
+        if entity_type == EntityCheckResultType.FILE.value and file_unique_id:
+            file_obj = unique_files_json[file_unique_id]
+            if not exists:
+                new_files.append(file_obj)
 
-                if not bot_relation:
-                    file_id = file_obj["file_id"]
-                    new_bot_files.append((file_unique_id, file_id))
+            if not bot_relation:
+                file_id = file_obj["file_id"]
+                new_bot_files.append((file_unique_id, file_id))
 
     if new_users:
         await bulk_insert_users(db, new_users)

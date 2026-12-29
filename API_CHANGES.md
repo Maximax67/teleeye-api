@@ -11,10 +11,12 @@ Existing endpoints keep their paths; responses only gained fields, except where 
    ```
    alembic upgrade head
    ```
-   Two revisions follow `79d92a6db6ff`:
+   Three revisions follow `79d92a6db6ff`:
    - `8d93b754dc25` — indexes for message lookups.
    - `c7065bdeaeb9` — the primary key of `read_messages` becomes
      `(user_id, chat_id, message_thread_id)` (existing positions are kept), plus two indexes.
+   - `9b48ebcca71f` — new tables `chat_preferences`, `chat_folders`, `chat_folder_items`
+     (section 6). Existing data is not touched.
 3. Deploy the new image (new settings below are optional, the defaults are sensible).
 4. Link the messages that were stored without a bot link before the fix (see
    `FIX_MISSING_MESSAGES.md`): `python -m scripts.backfill_orphan_messages --dry-run`, then without
@@ -69,6 +71,8 @@ other update, so it appears for every user who can see the chat.
 | `RATE_LIMIT_SEND`    | `30/minute`   | `POST …/messages` — per user                                               |
 | `RATE_LIMIT_WEBHOOK` | `600/minute`  | Telegram → API webhook — per IP                                            |
 | `VIEWERS_CAN_SEND`   | `false`       | whether viewers of a bot may send with it                                  |
+| `MAX_USER_FOLDERS`   | `20`          | chat folders per user                                                      |
+| `MAX_FOLDER_CHATS`   | `200`         | chats per folder                                                           |
 
 "Per user" means the verified JWT subject; requests without a valid token are limited per IP. Auth
 and bot-management endpoints keep their strict per-IP limits.
@@ -81,11 +85,28 @@ and bot-management endpoints keep their strict per-IP limits.
   are capped at 1000 and stay cheap.
 - A chat or topic without a pointer has `unread_count = 0` — the client shows it as "never opened".
 
-## 6. Code map
+## 6. Pins, archive, folders, mark as read
+
+Private per user, synced across their devices, nothing is sent to Telegram. Endpoints and shapes
+are in section 7 of the contract.
+
+- `GET /chats` gains `archived` and `folder_id`, lists pinned chats first, and each chat gains
+  `pinned_at` / `is_archived`; `GET /chats/sync` also reports chats whose pin or archive changed.
+- New: `PATCH /chats/{id}/preferences`, `POST /chats/mark-read`, `GET /chats/summary`,
+  and `/folders` (list, create, change, delete, add / remove a chat, reorder).
+- Limits: `MAX_USER_FOLDERS` (default 20) and `MAX_FOLDER_CHATS` (default 200).
+
+**Also fixed:** `alembic downgrade base` followed by `upgrade head` failed with
+`type "telegram_file_type" already exists`, because the initial revision's `downgrade()` left the
+PostgreSQL enum types behind. It drops them now; `tests/test_migrations.py` does the round trip.
+This only changes `downgrade()`, so databases that already ran the revision are not affected.
+
+## 7. Code map
 
 `app/services/telegram/`: `access.py` (visibility predicates), `messages.py` (paging),
-`read_state.py`, `threads.py`, `chat_list.py`, `sending.py`; routes in
-`app/routes/telegram/chats.py`. Tests: `tests/test_api_v2_*.py`, `tests/test_logging_floats.py`,
+`read_state.py`, `threads.py`, `chat_list.py`, `organizer.py` (pins, archive, folders),
+`sending.py`; routes in `app/routes/telegram/chats.py` and `folders.py`.
+Tests: `tests/test_api_v2_*.py`, `tests/test_logging_floats.py`,
 `tests/test_message_bot_link.py`, `tests/test_backfill_orphans.py` — they run on SQLite **and** on an
 embedded PostgreSQL (`pip install -r requirements-dev.txt`; skipped when missing).
 
@@ -96,7 +117,7 @@ embedded PostgreSQL (`pip install -r requirements-dev.txt`; skipped when missing
    (for an enum: `op.execute("ALTER TYPE message_type ADD VALUE IF NOT EXISTS 'NEW'")`).
 3. `pytest tests/test_migrations.py` fails while the models and the revisions disagree.
 
-## 7. Local development stack (`dev/`, optional)
+## 8. Local development stack (`dev/`, optional)
 
 ```
 pip install pillow                      # dev only; ffmpeg is needed for the sample videos
@@ -110,7 +131,7 @@ archive), starts a fake Telegram on :8081 (placeholder media, avatars, `sendMess
 :8000 under `/api`. Logins `admin`, `alice`, `bob`, password `Dev-pass-123` (alice owns bot 7001 and
 views 7002, bob owns 7002, nobody but admin sees 7003).
 
-## 8. Not changed / known limitations
+## 9. Not changed / known limitations
 
 - Bot API limitations apply: no deletions, no link-preview content, no poll vote updates reach
   bots that did not send the poll.

@@ -1,15 +1,14 @@
 import os
-from typing import Optional
 
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.hazmat.primitives import hashes
 
 from app.core.settings import settings
 
 
 class Crypto:
-    def __init__(self, token: str, salt: Optional[str]) -> None:
+    def __init__(self, token: str, salt: str | None) -> None:
         self._token = token.encode()
         self._salt = salt.encode() if salt else None
 

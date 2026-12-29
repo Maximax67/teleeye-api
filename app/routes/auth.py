@@ -1,5 +1,5 @@
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import exists, func, select
@@ -12,7 +12,9 @@ from app.core.dependencies import (
     require_refresh_token,
 )
 from app.core.enums import OtpCodeType
+from app.core.limiter import limiter
 from app.core.settings import settings
+from app.core.utils import get_session_name_from_user_agent
 from app.db.models.otp_code import OtpCode
 from app.db.models.session import Session
 from app.db.models.user import User
@@ -20,13 +22,13 @@ from app.db.session import get_db
 from app.schemas.auth import (
     AuthorizedUser,
     AuthorizedUserDb,
+    EmailChangeRequest,
     EmailVerifyRequest,
     LoginRequest,
-    PasswordForgotRequest,
     PasswordChangeRequest,
+    PasswordForgotRequest,
     PasswordResetRequest,
     RegisterRequest,
-    EmailChangeRequest,
     SessionInfo,
     SessionListResponse,
     TokensResponse,
@@ -36,19 +38,16 @@ from app.schemas.user import UserResponse
 from app.services.auth import (
     hash_password,
     issue_otp,
-    logout_current_session,
     issue_token_pair,
+    logout_current_session,
     revoke_all_sessions,
     revoke_session_by_jti,
     rotate_refresh_token,
     send_verification_email,
     verify_password,
 )
-from app.services.email import send_email
-from app.core.limiter import limiter
-from app.core.utils import get_session_name_from_user_agent
 from app.services.bloom_filter import bloom_filter
-
+from app.services.email import send_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -221,7 +220,7 @@ async def list_sessions(
 ) -> SessionListResponse:
     q = await db.execute(select(Session).where(Session.user_id == current_user.id))
     sessions = q.scalars().all()
-    result: List[SessionInfo] = []
+    result: list[SessionInfo] = []
     for s in sessions:
         result.append(
             SessionInfo(
@@ -337,7 +336,7 @@ async def revoke_session(
 async def refresh(
     request: Request,
     response: Response,
-    refresh_payload: Dict[str, Any] = Depends(require_refresh_token),
+    refresh_payload: dict[str, Any] = Depends(require_refresh_token),
     db: AsyncSession = Depends(get_db),
 ) -> TokensResponse:
     session_name = get_session_name_from_user_agent(request)
@@ -597,7 +596,7 @@ async def password_reset(
             OtpCode.type == OtpCodeType.PASSWORD_RESET,
             OtpCode.code == body.otp,
             OtpCode.created_at
-            > datetime.now(timezone.utc) - timedelta(minutes=settings.OTP_TTL),
+            > datetime.now(UTC) - timedelta(minutes=settings.OTP_TTL),
             User.email == body.email,
         )
     )

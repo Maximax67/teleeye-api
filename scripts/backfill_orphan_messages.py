@@ -23,7 +23,8 @@ Usage (from the repository root, with the same environment variables as the API)
 
 import argparse
 import asyncio
-from typing import Any, Optional, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import and_, distinct, exists, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -119,7 +120,7 @@ async def backfill(
     }
 
 
-async def _main(argv: Optional[Sequence[str]] = None) -> None:
+async def _main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--dry-run", action="store_true", help="only report counts")
     parser.add_argument(

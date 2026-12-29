@@ -1,15 +1,17 @@
-from typing import TYPE_CHECKING, List
+from typing import TYPE_CHECKING
+
 from sqlalchemy import Enum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.core.enums import UserRole
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
 from app.db.models.telegram.read_messages import ReadMessages
 
 if TYPE_CHECKING:
+    from app.db.models.otp_code import OtpCode
     from app.db.models.session import Session
     from app.db.models.user_bot import UserBot
-    from app.db.models.otp_code import OtpCode
 
 
 class User(Base, TimestampMixin):
@@ -26,15 +28,15 @@ class User(Base, TimestampMixin):
         Enum(UserRole, name="user_role"), nullable=False, default=UserRole.USER
     )
 
-    sessions: Mapped[List["Session"]] = relationship(
+    sessions: Mapped[list["Session"]] = relationship(
         back_populates="user", passive_deletes=True
     )
-    bots: Mapped[List["UserBot"]] = relationship(
+    bots: Mapped[list["UserBot"]] = relationship(
         back_populates="user", passive_deletes=True
     )
-    otp_codes: Mapped[List["OtpCode"]] = relationship(
+    otp_codes: Mapped[list["OtpCode"]] = relationship(
         back_populates="user", passive_deletes=True
     )
-    read_messages: Mapped[List["ReadMessages"]] = relationship(
+    read_messages: Mapped[list["ReadMessages"]] = relationship(
         back_populates="user", passive_deletes=True
     )

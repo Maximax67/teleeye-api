@@ -1,6 +1,8 @@
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
+
 from sqlalchemy import ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
 
@@ -18,6 +20,6 @@ class Session(Base, TimestampMixin):
 
     refresh_jti: Mapped[str] = mapped_column(unique=True, nullable=False)
     access_jti: Mapped[str] = mapped_column(nullable=False)
-    name: Mapped[Optional[str]] = mapped_column(nullable=True)
+    name: Mapped[str | None] = mapped_column(nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="sessions")

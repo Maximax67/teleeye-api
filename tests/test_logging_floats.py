@@ -31,7 +31,12 @@ async def _scenario(db_url: str) -> None:
                 CHAT,
                 3,
                 None,
-                location={"latitude": 1.5, "longitude": 2.5, "live_period": 600, "heading": 90},
+                location={
+                    "latitude": 1.5,
+                    "longitude": 2.5,
+                    "live_period": 600,
+                    "heading": 90,
+                },
             ),
         )
 

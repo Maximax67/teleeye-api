@@ -11,40 +11,43 @@ import asyncio
 import json
 import random
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any
 
 from dev.env import BOTS, DATA, DB_PATH, PASSWORD, WEBHOOK_SECRETS, apply_defaults
 
 apply_defaults()
 
-from sqlalchemy import delete, select  # noqa: E402
-from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
-from telegram import Message  # noqa: E402
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from telegram import Message
 
-from app.core.crypto import crypto  # noqa: E402
-from app.core.enums import CryptoInfo, UserBotRole, UserRole  # noqa: E402
-from app.db.models.telegram.bot import Bot  # noqa: E402
-from app.db.models.telegram.bot_webhook import BotWebhook  # noqa: E402
-from app.db.models.telegram.bot_message import BotMessage  # noqa: E402
-from app.db.models.telegram.message import TelegramMessage  # noqa: E402
-from app.db.models.telegram.user import TelegramUser  # noqa: E402
-from app.db.models.user import User  # noqa: E402
-from app.db.models.user_bot import UserBot  # noqa: E402
-import app.db.models  # noqa: E402, F401
-from app.db.base import Base  # noqa: E402
-from app.db.session import async_session, engine, setup_db  # noqa: E402
-from app.services.auth import hash_password  # noqa: E402
-from app.services.telegram.entity_logger import log_object, update_message  # noqa: E402
-from app.services.telegram.read_state import advance_pointer  # noqa: E402
+import app.db.models  # noqa: F401
+from app.core.crypto import crypto
+from app.core.enums import CryptoInfo, UserBotRole, UserRole
+from app.db.base import Base
+from app.db.models.telegram.bot import Bot
+from app.db.models.telegram.bot_message import BotMessage
+from app.db.models.telegram.bot_webhook import BotWebhook
+from app.db.models.telegram.message import TelegramMessage
+from app.db.models.telegram.user import TelegramUser
+from app.db.models.user import User
+from app.db.models.user_bot import UserBot
+from app.db.session import async_session, engine, setup_db
+from app.services.auth import hash_password
+from app.services.telegram.entity_logger import log_object, update_message
+from app.services.telegram.read_state import advance_pointer
 
 NOW = int(time.time())
-EDIT: Tuple[int, ...] = (-1,)  # marks a log entry that is an edit of the previous message
-Entity = Tuple[str, Optional[Union[str, Dict[str, Any]]]]
+EDIT: tuple[int, ...] = (
+    -1,
+)  # marks a log entry that is an edit of the previous message
+Entity = tuple[str, str | dict[str, Any] | None]
 
 # --- people ------------------------------------------------------------------------------------
 
-PEOPLE: Dict[int, Tuple[str, Optional[str], Optional[str], bool]] = {
+PEOPLE: dict[int, tuple[str, str | None, str | None, bool]] = {
     101: ("Dana", "Whitfield", "dana_w", True),
     102: ("Marcus", "Chen", "marcuschen", True),
     103: ("Priya", "Nair", None, False),
@@ -64,12 +67,12 @@ BOT_USERS = {
 }
 
 
-def person(user_id: int) -> Dict[str, Any]:
+def person(user_id: int) -> dict[str, Any]:
     if user_id in BOT_USERS:
         return dict(BOT_USERS[user_id])
 
     first, last, username, _ = PEOPLE[user_id]
-    data: Dict[str, Any] = {"id": user_id, "is_bot": False, "first_name": first}
+    data: dict[str, Any] = {"id": user_id, "is_bot": False, "first_name": first}
     if last:
         data["last_name"] = last
     if username:
@@ -85,7 +88,7 @@ def u16(value: str) -> int:
     return len(value.encode("utf-16-le")) // 2
 
 
-def rich(*parts: Union[str, Tuple[str, Union[str, Dict[str, Any]]]]) -> Dict[str, Any]:
+def rich(*parts: str | tuple[str, str | dict[str, Any]]) -> dict[str, Any]:
     """``rich("a ", ("bold", "b"), ("link", {"type": "text_link", "url": ...}))`` -> text + entities."""
     out, entities = "", []
     for part in parts:
@@ -94,7 +97,7 @@ def rich(*parts: Union[str, Tuple[str, Union[str, Dict[str, Any]]]]) -> Dict[str
             continue
 
         body, kind = part
-        entity: Dict[str, Any] = {"offset": u16(out), "length": u16(body)}
+        entity: dict[str, Any] = {"offset": u16(out), "length": u16(body)}
         if isinstance(kind, dict):
             entity.update(kind)
         else:
@@ -109,8 +112,8 @@ def rich(*parts: Union[str, Tuple[str, Union[str, Dict[str, Any]]]]) -> Dict[str
 
 
 def file_obj(
-    kind: str, key: str, ext: str, size: Optional[int] = None, **extra: Any
-) -> Dict[str, Any]:
+    kind: str, key: str, ext: str, size: int | None = None, **extra: Any
+) -> dict[str, Any]:
     name = f"{kind}-{key}"
     return {
         "file_id": f"{name}.{ext}",
@@ -120,7 +123,7 @@ def file_obj(
     }
 
 
-def photo(key: str, w: int = 1280, h: int = 960) -> List[Dict[str, Any]]:
+def photo(key: str, w: int = 1280, h: int = 960) -> list[dict[str, Any]]:
     sizes = [(90, int(90 * h / w)), (320, int(320 * h / w)), (w, h)]
     return [
         file_obj("photo", f"{key}-{pw}x{ph}", "jpg", pw * ph // 8, width=pw, height=ph)
@@ -128,11 +131,11 @@ def photo(key: str, w: int = 1280, h: int = 960) -> List[Dict[str, Any]]:
     ]
 
 
-def thumb(key: str, w: int = 320, h: int = 180) -> Dict[str, Any]:
+def thumb(key: str, w: int = 320, h: int = 180) -> dict[str, Any]:
     return file_obj("thumb", f"{key}-{w}x{h}", "jpg", 6_000, width=w, height=h)
 
 
-def video(key: str, w: int = 640, h: int = 360, **kw: Any) -> Dict[str, Any]:
+def video(key: str, w: int = 640, h: int = 360, **kw: Any) -> dict[str, Any]:
     return file_obj(
         "video", f"{key}-{w}x{h}", "mp4", 900_000, width=w, height=h, duration=6,
         mime_type="video/mp4", file_name=f"{key}.mp4", thumbnail=thumb(key, 320, int(320 * h / w)), **kw,
@@ -149,21 +152,21 @@ class Chat:
     title: str
     bots: Sequence[int]
     forum: bool = False
-    username: Optional[str] = None
+    username: str | None = None
     avatar: bool = True
     start_ago: int = 3600 * 24 * 14
     sparse: bool = False
     mid: int = 0
     ts: int = 0
-    log: List[Tuple[Message, Sequence[int]]] = field(default_factory=list)
+    log: list[tuple[Message, Sequence[int]]] = field(default_factory=list)
     rng: random.Random = field(default_factory=lambda: random.Random(7))
 
     def __post_init__(self) -> None:
         self.ts = NOW - self.start_ago
         self.rng = random.Random(self.id)
 
-    def info(self) -> Dict[str, Any]:
-        data: Dict[str, Any] = {"id": self.id, "type": self.kind}
+    def info(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"id": self.id, "type": self.kind}
         if self.kind == "private":
             first, last, username, _ = PEOPLE[self.id]
             data["first_name"] = first
@@ -180,7 +183,7 @@ class Chat:
 
         return data
 
-    def tick(self, gap: Optional[int] = None) -> Tuple[int, int]:
+    def tick(self, gap: int | None = None) -> tuple[int, int]:
         self.mid += self.rng.randint(1, 3) if self.sparse else 1
         self.ts += (
             gap if gap is not None else self.rng.choice([5, 12, 40, 90, 300, 900, 3600])
@@ -190,16 +193,16 @@ class Chat:
 
 def msg(
     chat: Chat,
-    sender: Optional[int],
-    content: Dict[str, Any],
+    sender: int | None,
+    content: dict[str, Any],
     *,
-    gap: Optional[int] = None,
-    seen_by: Optional[Sequence[int]] = None,
-    edit: Optional[Dict[str, Any]] = None,
+    gap: int | None = None,
+    seen_by: Sequence[int] | None = None,
+    edit: dict[str, Any] | None = None,
     **extra: Any,
 ) -> int:
     mid, ts = chat.tick(gap)
-    data: Dict[str, Any] = {
+    data: dict[str, Any] = {
         "message_id": mid,
         "date": ts,
         "chat": chat.info(),
@@ -223,14 +226,12 @@ def msg(
     return mid
 
 
-def say(
-    chat: Chat, sender: Optional[int], body: Union[str, Dict[str, Any]], **kw: Any
-) -> int:
+def say(chat: Chat, sender: int | None, body: str | dict[str, Any], **kw: Any) -> int:
     content = {"text": body} if isinstance(body, str) else body
     return msg(chat, sender, content, **kw)
 
 
-def ref(chat: Chat, mid: int) -> Dict[str, Any]:
+def ref(chat: Chat, mid: int) -> dict[str, Any]:
     """A reply target: the Bot API embeds the whole replied message."""
     for message, _ in reversed(chat.log):
         if message.message_id == mid:
@@ -241,16 +242,46 @@ def ref(chat: Chat, mid: int) -> Dict[str, Any]:
     raise KeyError(mid)
 
 
-WORDS = (
-    "deploy rollback ticket customer invoice release build review merge sprint backlog bug "
-    "feature roadmap latency metrics dashboard retry timeout cache migration schema index "
-    "onboarding feedback pricing quote renewal contract demo staging production hotfix"
-).split()
+WORDS = [
+    "deploy",
+    "rollback",
+    "ticket",
+    "customer",
+    "invoice",
+    "release",
+    "build",
+    "review",
+    "merge",
+    "sprint",
+    "backlog",
+    "bug",
+    "feature",
+    "roadmap",
+    "latency",
+    "metrics",
+    "dashboard",
+    "retry",
+    "timeout",
+    "cache",
+    "migration",
+    "schema",
+    "index",
+    "onboarding",
+    "feedback",
+    "pricing",
+    "quote",
+    "renewal",
+    "contract",
+    "demo",
+    "staging",
+    "production",
+    "hotfix",
+]
 
 
 def chatter(
-    chat: Chat, n: int, speakers: Sequence[int], bot: Optional[int] = None, **kw: Any
-) -> List[int]:
+    chat: Chat, n: int, speakers: Sequence[int], bot: int | None = None, **kw: Any
+) -> list[int]:
     ids = []
     for i in range(n):
         sender = bot if bot and chat.rng.random() < 0.15 else chat.rng.choice(speakers)
@@ -689,7 +720,7 @@ def build_product_updates() -> Chat:
         start_ago=3600 * 24 * 21,
     )
     crew = [101, 102, 105, 106, 110]
-    roots: List[int] = []
+    roots: list[int] = []
     for block in range(30):
         ids = chatter(c, 18, crew, bot=7001)
         roots.append(ids[3])
@@ -747,7 +778,7 @@ def build_product_updates() -> Chat:
     return c
 
 
-def build_forum() -> Tuple[Chat, Dict[str, Any]]:
+def build_forum() -> tuple[Chat, dict[str, Any]]:
     c = Chat(
         -1001000000003,
         "supergroup",
@@ -758,10 +789,10 @@ def build_forum() -> Tuple[Chat, Dict[str, Any]]:
         start_ago=3600 * 24 * 9,
     )
     crew = [102, 104, 106, 108, 110]
-    topics: Dict[str, int] = {}
+    topics: dict[str, int] = {}
 
-    def create(name: str, color: int, emoji: Optional[str] = None) -> int:
-        body: Dict[str, Any] = {"name": name, "icon_color": color}
+    def create(name: str, color: int, emoji: str | None = None) -> int:
+        body: dict[str, Any] = {"name": name, "icon_color": color}
         if emoji:
             body["icon_custom_emoji_id"] = emoji
         mid = c.mid + 1  # the creation message is the root of its own topic
@@ -981,8 +1012,7 @@ async def seed(reset: bool) -> None:
             db.add(user)
             users[name] = user
 
-        for uid in PEOPLE:
-            first, last, username, _ = PEOPLE[uid]
+        for uid, (first, last, username, _) in PEOPLE.items():
             db.add(
                 TelegramUser(
                     id=uid,
@@ -1079,7 +1109,7 @@ async def seed(reset: bool) -> None:
         await advance_pointer(db, alice, sales.id, 1, sales.mid - 20)
         await db.commit()
 
-    world: Dict[str, Any] = {"chats": {}, "users": {}}
+    world: dict[str, Any] = {"chats": {}, "users": {}}
     for chat in chats:
         entry = chat.info()
         entry["avatar"] = chat.avatar and chat.kind != "private"

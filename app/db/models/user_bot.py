@@ -1,6 +1,8 @@
 from typing import TYPE_CHECKING
+
 from sqlalchemy import BigInteger, Enum, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.core.enums import UserBotRole
 from app.db.base import Base
 from app.db.mixins import TimestampMixin

@@ -10,16 +10,16 @@ keys start with bot_id / id, so they cannot serve that.
 if_not_exists: these indexes were first handed out as a plain SQL script. A
 database where that script was run by hand upgrades cleanly too.
 """
-from typing import Sequence, Union
+
+from collections.abc import Sequence
 
 from alembic import op
 
-
 # revision identifiers, used by Alembic.
-revision: str = '8d93b754dc25'
-down_revision: Union[str, Sequence[str], None] = '79d92a6db6ff'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "8d93b754dc25"
+down_revision: str | Sequence[str] | None = "79d92a6db6ff"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:

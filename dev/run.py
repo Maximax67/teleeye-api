@@ -12,7 +12,6 @@ import signal
 import subprocess
 import sys
 import time
-from typing import List
 
 from dev.env import API_PORT, DB_PATH, FAKE_TELEGRAM_PORT, PASSWORD, apply_defaults
 
@@ -36,7 +35,7 @@ def main() -> None:
     if args.reset or not DB_PATH.exists():
         subprocess.run([sys.executable, "-m", "dev.seed", "--reset"], check=True)
 
-    children: List[subprocess.Popen[bytes]] = [
+    children: list[subprocess.Popen[bytes]] = [
         subprocess.Popen(
             [
                 sys.executable,

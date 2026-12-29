@@ -1,0 +1,18 @@
+# The Docker image and CI run Python 3.12.
+target-version = "py312"
+
+[lint]
+# The shared logger is imported from here; without this ruff does not see it as a logger.
+logger-objects = ["app.core.logger.logger"]
+
+[lint.isort]
+# Without this the local `alembic/` folder makes the library look like part of the project.
+known-third-party = ["alembic"]
+
+[lint.flake8-bugbear]
+# FastAPI declares dependencies as parameter defaults, so calling these there is intended.
+extend-immutable-calls = ["fastapi.Depends", "app.core.dependencies.require_role"]
+
+[lint.per-file-ignores]
+# The environment has to be set before the application modules are imported.
+"dev/seed.py" = ["E402"]

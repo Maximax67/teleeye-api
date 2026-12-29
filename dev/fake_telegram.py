@@ -6,11 +6,12 @@ and the webhook methods. Run:  uvicorn dev.fake_telegram:app --port 8081
 """
 
 import json
-from urllib.parse import parse_qsl
+import os
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
+from urllib.parse import parse_qsl
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -19,13 +20,12 @@ from starlette.routing import Route
 
 from dev import media
 from dev.env import BOTS, DATA, DB_PATH
-import os
 
 WORLD = DATA / "world.json"
-_sent: Dict[int, int] = {}
+_sent: dict[int, int] = {}
 
 
-def world() -> Dict[str, Any]:
+def world() -> dict[str, Any]:
     return (
         json.loads(WORLD.read_text()) if WORLD.exists() else {"chats": {}, "users": {}}
     )
@@ -37,8 +37,8 @@ def fail(code: int, description: str) -> JSONResponse:
     )
 
 
-async def params_of(request: Request) -> Dict[str, Any]:
-    params: Dict[str, Any] = dict(request.query_params)
+async def params_of(request: Request) -> dict[str, Any]:
+    params: dict[str, Any] = dict(request.query_params)
     content_type = request.headers.get("content-type", "")
     body = await request.body()
     if body and "json" in content_type:
@@ -56,7 +56,7 @@ async def params_of(request: Request) -> Dict[str, Any]:
     return params
 
 
-def photo_of(owner_id: int) -> Dict[str, str]:
+def photo_of(owner_id: int) -> dict[str, str]:
     small, big = f"avatar-{abs(owner_id)}", f"avatarbig-{abs(owner_id)}"
     return {
         "small_file_id": f"{small}.jpg",
@@ -66,7 +66,7 @@ def photo_of(owner_id: int) -> Dict[str, str]:
     }
 
 
-def chat_info(chat_id: int) -> Dict[str, Any]:
+def chat_info(chat_id: int) -> dict[str, Any]:
     known = world()
     entry = known["chats"].get(str(chat_id)) or known["users"].get(str(chat_id))
     if entry is None:
@@ -76,7 +76,7 @@ def chat_info(chat_id: int) -> Dict[str, Any]:
             "title" if chat_id < 0 else "first_name": f"Chat {chat_id}",
         }
 
-    info: Dict[str, Any] = {
+    info: dict[str, Any] = {
         "id": chat_id,
         "type": entry.get("type", "private"),
         "accent_color_id": abs(chat_id) % 7,
@@ -154,7 +154,7 @@ async def api(request: Request) -> Response:
     if method == "sendMessage":
         chat_id = int(params["chat_id"])
         chat = chat_info(chat_id)
-        sent: Dict[str, Any] = {
+        sent: dict[str, Any] = {
             "message_id": next_message_id(chat_id),
             "date": int(time.time()),
             "chat": {

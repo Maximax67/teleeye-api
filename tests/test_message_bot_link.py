@@ -9,7 +9,7 @@ whole insert fail.
 """
 
 import asyncio
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -28,7 +28,7 @@ BOT_B = 222
 
 def make_message(chat_id: int, message_id: int, text: str) -> Message:
     chat_type = "private" if chat_id > 0 else "supergroup"
-    data: Dict[str, Any] = {
+    data: dict[str, Any] = {
         "message_id": message_id,
         "date": 1_700_000_000 + message_id,
         "chat": {"id": chat_id, "type": chat_type, "title": f"chat {chat_id}"},
@@ -39,8 +39,8 @@ def make_message(chat_id: int, message_id: int, text: str) -> Message:
 
 
 async def _run(
-    db_url: str, steps: List[Tuple[int, Message]]
-) -> Tuple[Set[Tuple[int, int]], Set[Tuple[int, int, int]]]:
+    db_url: str, steps: list[tuple[int, Message]]
+) -> tuple[set[tuple[int, int]], set[tuple[int, int, int]]]:
     engine = create_async_engine(db_url)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)

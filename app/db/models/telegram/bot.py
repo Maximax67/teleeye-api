@@ -1,15 +1,17 @@
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, Optional
+
 from sqlalchemy import BigInteger, ForeignKey, LargeBinary
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
 
 if TYPE_CHECKING:
-    from app.db.models.user_bot import UserBot
-    from app.db.models.telegram.bot_message import BotMessage
     from app.db.models.telegram.bot_file import BotFile
+    from app.db.models.telegram.bot_message import BotMessage
     from app.db.models.telegram.bot_webhook import BotWebhook
     from app.db.models.telegram.user import TelegramUser
+    from app.db.models.user_bot import UserBot
 
 
 class Bot(Base, TimestampMixin):
@@ -28,7 +30,7 @@ class Bot(Base, TimestampMixin):
     can_connect_to_business: Mapped[bool] = mapped_column(nullable=False)
     has_main_web_app: Mapped[bool] = mapped_column(nullable=False)
 
-    users: Mapped[List["UserBot"]] = relationship(
+    users: Mapped[list["UserBot"]] = relationship(
         back_populates="bot", passive_deletes=True
     )
     webhook: Mapped[Optional["BotWebhook"]] = relationship(
@@ -37,9 +39,9 @@ class Bot(Base, TimestampMixin):
     telegram_user: Mapped["TelegramUser"] = relationship(
         back_populates="bot", uselist=False, passive_deletes=True
     )
-    messages: Mapped[List["BotMessage"]] = relationship(
+    messages: Mapped[list["BotMessage"]] = relationship(
         back_populates="bot", passive_deletes=True
     )
-    files: Mapped[List["BotFile"]] = relationship(
+    files: Mapped[list["BotFile"]] = relationship(
         back_populates="bot", passive_deletes=True
     )

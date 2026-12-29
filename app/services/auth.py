@@ -1,26 +1,25 @@
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, Tuple, Union
-from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import delete, func, select
-from sqlalchemy.orm import joinedload
-from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import UTC, datetime, timedelta
+from secrets import token_urlsafe
+from typing import Any
 
 import jwt
 from fastapi import HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from passlib.context import CryptContext
-from secrets import token_urlsafe
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
+from app.core.enums import OtpCodeType, TokenType, UserRole
+from app.core.settings import settings
 from app.core.utils import generate_numeric_otp
 from app.db.models.otp_code import OtpCode
 from app.db.models.session import Session
 from app.db.models.user import User
 from app.schemas.auth import AuthorizedUser, AuthorizedUserDb
 from app.schemas.user import UserResponse
-from app.services.email import send_email
-from app.core.settings import settings
-from app.core.enums import OtpCodeType, TokenType, UserRole
 from app.services.bloom_filter import bloom_filter
-
+from app.services.email import send_email
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -38,10 +37,10 @@ def create_jwt_token(
     token_type: TokenType,
     expires_delta: timedelta,
     jti: str,
-    extra_claims: Optional[Dict[str, Any]] = None,
+    extra_claims: dict[str, Any] | None = None,
 ) -> str:
-    now = datetime.now(timezone.utc)
-    payload: Dict[str, Any] = {
+    now = datetime.now(UTC)
+    payload: dict[str, Any] = {
         "sub": subject,
         "type": token_type,
         "iat": int(now.timestamp()),
@@ -67,9 +66,9 @@ def create_jwt_token(
     return token
 
 
-def decode_jwt_token(token: str) -> Dict[str, Any]:
+def decode_jwt_token(token: str) -> dict[str, Any]:
     try:
-        payload: Dict[str, Any] = jwt.decode(
+        payload: dict[str, Any] = jwt.decode(
             token,
             settings.JWT_SECRET.get_secret_value(),
             algorithms=[settings.JWT_ALGORITHM],
@@ -94,7 +93,7 @@ def decode_jwt_token(token: str) -> Dict[str, Any]:
 
 def authorize_user(
     credentials: HTTPAuthorizationCredentials,
-    role: Optional[UserRole] = None,
+    role: UserRole | None = None,
 ) -> AuthorizedUser:
     payload = decode_jwt_token(credentials.credentials)
     if payload.get("type") != TokenType.ACCESS:
@@ -102,8 +101,8 @@ def authorize_user(
 
     try:
         user_id = int(payload["sub"])
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid subject in token")
+    except (KeyError, TypeError, ValueError) as e:
+        raise HTTPException(status_code=401, detail="Invalid subject in token") from e
 
     user_role = payload.get("role")
     if user_role is None or user_role not in UserRole:
@@ -126,7 +125,7 @@ def authorize_user(
     )
 
 
-def validate_refresh_token(credentials: HTTPAuthorizationCredentials) -> Dict[str, Any]:
+def validate_refresh_token(credentials: HTTPAuthorizationCredentials) -> dict[str, Any]:
     payload = decode_jwt_token(credentials.credentials)
 
     if payload.get("type") != TokenType.REFRESH:
@@ -141,7 +140,7 @@ def validate_refresh_token(credentials: HTTPAuthorizationCredentials) -> Dict[st
 async def authorize_user_db(
     credentials: HTTPAuthorizationCredentials,
     db: AsyncSession,
-    role: Optional[UserRole] = None,
+    role: UserRole | None = None,
 ) -> AuthorizedUserDb:
     authorized_user = authorize_user(credentials, role)
 
@@ -159,9 +158,9 @@ async def authorize_user_db(
 async def issue_token_pair(
     db: AsyncSession,
     user: User,
-    session_name: Optional[str] = None,
-    session: Optional[Session] = None,
-) -> Tuple[str, str, int, int]:
+    session_name: str | None = None,
+    session: Session | None = None,
+) -> tuple[str, str, int, int]:
     if user.is_banned:
         raise HTTPException(status_code=403, detail="User is banned")
 
@@ -222,7 +221,7 @@ async def issue_token_pair(
 
 async def rotate_refresh_token(
     db: AsyncSession, user_id: int, old_jti: str, session_name: str
-) -> Tuple[str, str, int, int]:
+) -> tuple[str, str, int, int]:
     q = await db.execute(
         select(Session)
         .options(joinedload(Session.user))
@@ -280,9 +279,7 @@ async def issue_otp(
     return otp_value
 
 
-async def send_verification_email(
-    db: AsyncSession, user: Union[User, UserResponse]
-) -> None:
+async def send_verification_email(db: AsyncSession, user: User | UserResponse) -> None:
     if user.email_verified:
         return
 

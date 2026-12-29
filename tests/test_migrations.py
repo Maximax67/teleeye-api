@@ -54,6 +54,7 @@ def test_alembic_upgrade_matches_models(
             cwd=ROOT,
             capture_output=True,
             text=True,
+            check=False,  # the assert below shows the output
         )
         assert done.returncode == 0, done.stdout + done.stderr
 
@@ -117,5 +118,15 @@ def test_alembic_upgrade_matches_models(
                     str(column.type.name), set()
                 )
                 assert not missing, f"enum {column.type.name} lacks {missing}"
+
+    # all the way down and up again: nothing (an enum type, say) may be left behind
+    alembic("downgrade", "base")
+    with engine.connect() as conn:
+        left = conn.execute(
+            text("SELECT typname FROM pg_type WHERE typtype = 'e'")
+        ).all()
+        assert [r[0] for r in left] == []
+    alembic("upgrade", "head")
+    alembic("check")
 
     engine.dispose()

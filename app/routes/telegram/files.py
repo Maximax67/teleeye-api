@@ -1,11 +1,12 @@
 import mimetypes
-from typing import Any, Dict, Optional, Union
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dependencies import require_authorization
 from app.core.limiter import configured, limiter, user_or_ip_key
 from app.core.logger import logger
-from app.core.dependencies import require_authorization
 from app.db.session import get_db
 from app.schemas.auth import AuthorizedUser
 from app.schemas.telegram.file import FileInfoResponse
@@ -16,7 +17,7 @@ from app.services.telegram.bots import (
 
 router = APIRouter(prefix="/files", tags=["telegram-files"])
 
-common_responses: Dict[Union[int, str], Dict[str, Any]] = {
+common_responses: dict[int | str, dict[str, Any]] = {
     502: {
         "description": "Telegram API Error",
         "content": {"application/json": {"example": {"detail": "Telegram API Error"}}},
@@ -45,7 +46,7 @@ async def get_file(
     file_unique_id: str,
     request: Request,
     response: Response,
-    bot_id: Optional[int] = Query(None, description="Bot ID to fetch file"),
+    bot_id: int | None = Query(None, description="Bot ID to fetch file"),
     current_user: AuthorizedUser = Depends(require_authorization),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
@@ -57,8 +58,8 @@ async def get_file(
     try:
         file = await telegram_bot.get_file(bot_file.file_id)
     except Exception as e:
-        logger.error(e)
-        raise HTTPException(status_code=502, detail="Telegram API error")
+        logger.exception("Failed to get file %s", file_unique_id)
+        raise HTTPException(status_code=502, detail="Telegram API error") from e
 
     file_bytes = await file.download_as_bytearray()
     # Photos and stickers carry no mime type in the Bot API: take it from Telegram's file path.
@@ -86,10 +87,10 @@ async def get_file_info(
     file_unique_id: str,
     request: Request,
     response: Response,
-    bot_id: Optional[int] = Query(None, description="Bot ID to fetch file"),
+    bot_id: int | None = Query(None, description="Bot ID to fetch file"),
     current_user: AuthorizedUser = Depends(require_authorization),
     db: AsyncSession = Depends(get_db),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     bot_file, _ = await get_file_and_bot_token(
         db, file_unique_id, current_user, bot_id, preload_file=True
     )

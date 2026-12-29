@@ -1,7 +1,7 @@
 """Messages endpoint of API contract v2: paging windows, visibility, thread scopes."""
 
 import asyncio
-from typing import Any, Dict, Optional
+from typing import Any
 
 from telegram import Message
 
@@ -31,7 +31,7 @@ async def _scenario(db_url: str) -> None:
         # Plain supergroup: ids 1..30 seen by bot A, 20..30 also by bot B. 10/12/14 form a
         # reply thread rooted at message 9.
         for mid in range(1, 31):
-            extra: Dict[str, Any] = {}
+            extra: dict[str, Any] = {}
             if mid in (10, 12, 14):
                 extra["message_thread_id"] = 9
             await env.ingest(BOT_A, message(GROUP, mid, f"m{mid}", **extra))
@@ -142,7 +142,7 @@ async def _forum_scenario(db_url: str) -> None:
         await env.add_user("alice")
         await env.add_bots(BOT_A, links={"alice": {BOT_A: UserBotRole.OWNER}})
 
-        def forum(mid: int, text: Optional[str] = None, **kw: Any) -> Message:
+        def forum(mid: int, text: str | None = None, **kw: Any) -> Message:
             return message(FOREST, mid, text, forum=True, **kw)
 
         creation = {"forum_topic_created": {"name": "Alpha", "icon_color": 7322096}}

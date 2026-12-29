@@ -13,17 +13,17 @@ The new API writes with ON CONFLICT (user_id, chat_id, message_thread_id), so
 upgrade BEFORE starting it. Written by hand: autogenerate does not detect
 primary key changes.
 """
-from typing import Sequence, Union
 
-from alembic import context, op
+from collections.abc import Sequence
+
 import sqlalchemy as sa
-
+from alembic import context, op
 
 # revision identifiers, used by Alembic.
-revision: str = 'c7065bdeaeb9'
-down_revision: Union[str, Sequence[str], None] = '8d93b754dc25'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "c7065bdeaeb9"
+down_revision: str | Sequence[str] | None = "8d93b754dc25"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def _set_primary_key(columns: list[str]) -> None:

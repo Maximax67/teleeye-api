@@ -13,7 +13,7 @@ endpoint (lists, single message, read state, threads, chats, sync, send) agrees:
 """
 
 from dataclasses import dataclass
-from typing import Any, Optional, Set, Type
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import (
@@ -50,7 +50,7 @@ class Access:
 
     user_id: int
     is_admin: bool
-    requested: Optional[frozenset[int]] = None
+    requested: frozenset[int] | None = None
 
     def without_bot_filter(self) -> "Access":
         return Access(self.user_id, self.is_admin, None)
@@ -60,7 +60,7 @@ def is_admin_role(role: UserRole) -> bool:
     return role in (UserRole.ADMIN, UserRole.GOD)
 
 
-def parse_bot_param(bots: Optional[str]) -> Optional[Set[int]]:
+def parse_bot_param(bots: str | None) -> set[int] | None:
     """``bots=1,2`` -> ``{1, 2}``; omitted or empty -> None (every allowed bot)."""
     if not bots:
         return None
@@ -79,7 +79,7 @@ def parse_bot_param(bots: Optional[str]) -> Optional[Set[int]]:
 async def check_bot_access(
     db: AsyncSession,
     user_id: int,
-    requested_bot_ids: Optional[Set[int]],
+    requested_bot_ids: set[int] | None,
     is_admin: bool,
 ) -> None:
     """403 unless every requested bot is linked to the user (admin/god: always allowed)."""
@@ -102,7 +102,7 @@ async def check_bot_access(
 
 
 async def build_access(
-    db: AsyncSession, user: AuthorizedUser, bots: Optional[str] = None
+    db: AsyncSession, user: AuthorizedUser, bots: str | None = None
 ) -> Access:
     """Parse and validate the ``bots`` parameter (400 / 403) into an :class:`Access`."""
     requested = parse_bot_param(bots)
@@ -152,7 +152,7 @@ def visible_exists(
 
 
 def visible_message(
-    access: Access, tm: Type[TelegramMessage] | Any = TelegramMessage
+    access: Access, tm: type[TelegramMessage] | Any = TelegramMessage
 ) -> ColumnElement[bool]:
     """:func:`visible_exists` for the (possibly aliased) message entity ``tm``."""
     return visible_exists(access, tm.chat_id, tm.id)
@@ -176,7 +176,7 @@ def chat_has_visible_message(
 
 
 def not_from_own_bots(
-    access: Access, tm: Type[TelegramMessage] | Any = TelegramMessage
+    access: Access, tm: type[TelegramMessage] | Any = TelegramMessage
 ) -> ColumnElement[bool]:
     """Message was not sent by one of the caller's own bots (incoming, unread-able)."""
     return or_(
@@ -185,7 +185,7 @@ def not_from_own_bots(
 
 
 def effective_topic(
-    tm: Type[TelegramMessage] | Any = TelegramMessage,
+    tm: type[TelegramMessage] | Any = TelegramMessage,
 ) -> ColumnElement[int]:
     """Topic a message of a forum chat belongs to (contract section 2).
 
@@ -203,7 +203,7 @@ def effective_topic(
 def thread_scope(
     is_forum: bool,
     thread_id: int,
-    tm: Type[TelegramMessage] | Any = TelegramMessage,
+    tm: type[TelegramMessage] | Any = TelegramMessage,
 ) -> ColumnElement[bool]:
     """Messages selected by ``message_thread_id=thread_id`` (contract section 2).
 

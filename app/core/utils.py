@@ -1,40 +1,42 @@
 import asyncio
 import secrets
-from datetime import date, datetime, time as dt_time, timedelta, timezone
+from collections.abc import Iterable
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as dt_time
 from enum import Enum
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Type, TypeVar
+from typing import Any
+
 from fastapi import HTTPException, Request
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from user_agents import parse  # type: ignore[import-untyped]
 
 from app.core.enums import UserRole
-from app.core.settings import settings
 from app.core.logger import logger
+from app.core.settings import settings
 from app.db.models.otp_code import OtpCode
+from app.db.models.session import Session
 from app.db.models.user import User
 from app.db.session import async_session
-from app.db.models.session import Session
 from app.schemas.auth import AuthorizedUser
 
 
 async def cleanup_old_data() -> None:
     logger.info("Cleanup old database data")
 
-    cutoff_sessions = datetime.now(timezone.utc) - timedelta(
+    cutoff_sessions = datetime.now(UTC) - timedelta(
         days=settings.REFRESH_TOKEN_EXPIRES_DAYS
     )
-    cutoff_otp = datetime.now(timezone.utc) - timedelta(minutes=settings.OTP_TTL)
+    cutoff_otp = datetime.now(UTC) - timedelta(minutes=settings.OTP_TTL)
 
     try:
-        async with async_session() as db:
-            async with db.begin():
-                await db.execute(
-                    delete(Session).where(Session.updated_at < cutoff_sessions)
-                )
-                await db.execute(delete(OtpCode).where(OtpCode.created_at < cutoff_otp))
-    except Exception as e:
-        logger.error(e)
+        async with async_session() as db, db.begin():
+            await db.execute(
+                delete(Session).where(Session.updated_at < cutoff_sessions)
+            )
+            await db.execute(delete(OtpCode).where(OtpCode.created_at < cutoff_otp))
+    except Exception:
+        logger.exception("Cleanup of old database data failed")
 
 
 async def periodic_cleanup(interval_seconds: int = 3600) -> None:
@@ -89,22 +91,24 @@ async def update_user_bool_field(
     return user
 
 
-FindType = TypeVar("FindType")
+_MISSING = object()
+
+
+def _safe_getattr(obj: object, name: str) -> Any:
+    """``getattr`` that returns ``_MISSING`` when reading the attribute raises anything.
+
+    Some property getters raise more than ``AttributeError`` (e.g. a ``TypeError``
+    because they build an object without its required arguments), and the walkers
+    below read every attribute of arbitrary objects.
+    """
+    try:
+        return getattr(obj, name)
+    except Exception:  # noqa: BLE001 - a foreign property getter may raise anything
+        return _MISSING
 
 
 def _safe_hasattr(obj: object, name: str) -> bool:
-    """A safer version of hasattr that catches ALL exceptions, not just AttributeError.
-
-    Python's built-in hasattr only suppresses AttributeError. If a property getter
-    raises TypeError (e.g. because it internally instantiates an object without
-    required arguments), hasattr re-raises it. This helper swallows any exception
-    so the caller never sees an unexpected error from an attribute probe.
-    """
-    try:
-        getattr(obj, name)
-        return True
-    except Exception:
-        return False
+    return _safe_getattr(obj, name) is not _MISSING
 
 
 # Primitives contain no Telegram objects, and walking them is not harmless: ``float.imag``
@@ -114,9 +118,9 @@ def _safe_hasattr(obj: object, name: str) -> bool:
 _ATOMIC = (str, bytes, bytearray, int, float, complex, date, dt_time, timedelta, Enum)
 
 
-def find_instances(
-    obj: object, target_type: Type[FindType], seen: Optional[Set[int]] = None
-) -> List[FindType]:
+def find_instances[FindType](
+    obj: object, target_type: type[FindType], seen: set[int] | None = None
+) -> list[FindType]:
     if seen is None:
         seen = set()
 
@@ -125,7 +129,7 @@ def find_instances(
         return []
 
     seen.add(obj_id)
-    found: List[FindType] = []
+    found: list[FindType] = []
 
     if obj is None or isinstance(obj, _ATOMIC):
         return found
@@ -149,9 +153,8 @@ def find_instances(
             if attr.startswith("_"):
                 continue
 
-            try:
-                value = getattr(obj, attr)
-            except Exception:
+            value = _safe_getattr(obj, attr)
+            if value is _MISSING:
                 continue
 
             found.extend(find_instances(value, target_type, seen))
@@ -160,8 +163,8 @@ def find_instances(
 
 
 def find_objects_with_attributes(
-    obj: object, required_attrs: Iterable[str], seen: Optional[Set[int]] = None
-) -> List[object]:
+    obj: object, required_attrs: Iterable[str], seen: set[int] | None = None
+) -> list[object]:
     if seen is None:
         seen = set()
 
@@ -170,7 +173,7 @@ def find_objects_with_attributes(
         return []
 
     seen.add(obj_id)
-    results: List[object] = []
+    results: list[object] = []
 
     if obj is None or isinstance(obj, _ATOMIC):
         return results
@@ -195,9 +198,8 @@ def find_objects_with_attributes(
             if attr.startswith("_"):
                 continue
 
-            try:
-                value = getattr(obj, attr)
-            except Exception:
+            value = _safe_getattr(obj, attr)
+            if value is _MISSING:
                 continue
 
             results.extend(find_objects_with_attributes(value, required_attrs, seen))
@@ -205,13 +207,10 @@ def find_objects_with_attributes(
     return results
 
 
-DeduplicateType = TypeVar("DeduplicateType")
-
-
-def deduplicate(
-    objects: List[DeduplicateType], field_name: str
-) -> Dict[Any, DeduplicateType]:
-    unique: Dict[Any, DeduplicateType] = {}
+def deduplicate[DeduplicateType](
+    objects: list[DeduplicateType], field_name: str
+) -> dict[Any, DeduplicateType]:
+    unique: dict[Any, DeduplicateType] = {}
     for obj in objects:
         try:
             key = getattr(obj, field_name)
@@ -225,10 +224,10 @@ def deduplicate(
     return unique
 
 
-def deduplicate_compound(
-    objects: List[DeduplicateType], field_names: Iterable[str]
-) -> Dict[Tuple[Any, ...], DeduplicateType]:
-    unique: Dict[Tuple[Any, ...], DeduplicateType] = {}
+def deduplicate_compound[DeduplicateType](
+    objects: list[DeduplicateType], field_names: Iterable[str]
+) -> dict[tuple[Any, ...], DeduplicateType]:
+    unique: dict[tuple[Any, ...], DeduplicateType] = {}
     for obj in objects:
         try:
             key = tuple(getattr(obj, f) for f in field_names)
@@ -243,14 +242,13 @@ def deduplicate_compound(
 
 
 def remove_fields(
-    data: Dict[str, Any],
-    exclude: Optional[Iterable[str]] = None,
-    exclude_nested: Optional[Iterable[str]] = None,
-) -> Dict[str, Any]:
+    data: dict[str, Any],
+    exclude: Iterable[str] | None = None,
+    exclude_nested: Iterable[str] | None = None,
+) -> dict[str, Any]:
     if exclude:
         for item in exclude:
-            if item in data:
-                del data[item]
+            data.pop(item, None)
 
     if not exclude_nested:
         return data
@@ -267,6 +265,6 @@ def remove_fields(
 
         return value
 
-    data = recurse(data)
+    recurse(data)  # edits the dicts in place
 
     return data

@@ -1,7 +1,9 @@
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any
+
 from sqlalchemy import JSON, BigInteger, DateTime, Enum, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.core.enums import FileType
 from app.db.base import Base
 
@@ -21,19 +23,19 @@ class TelegramFile(Base):
         Enum(FileType, name="telegram_file_type"),
         nullable=False,
     )
-    file_size: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
-    mime_type: Mapped[Optional[str]] = mapped_column(nullable=True)
-    other_data: Mapped[Dict[str, Any]] = mapped_column(JSON, nullable=True)
+    file_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    mime_type: Mapped[str | None] = mapped_column(nullable=True)
+    other_data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=True)
 
     timestamp: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
-    bots: Mapped[List["BotFile"]] = relationship(
+    bots: Mapped[list["BotFile"]] = relationship(
         back_populates="file", passive_deletes=True
     )
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         data = {
             "file_unique_id": self.file_unique_id,
             "file_type": self.file_type.value,

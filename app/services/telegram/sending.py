@@ -1,7 +1,7 @@
 """Sending a text message through one of the caller's bots (API contract v2, section 4.6)."""
 
 from datetime import timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -30,7 +30,7 @@ from app.services.telegram.entity_logger import log_object
 from app.services.telegram.messages import attach_bot_ids
 
 
-async def candidate_bots(db: AsyncSession, access: Access, chat_id: int) -> List[int]:
+async def candidate_bots(db: AsyncSession, access: Access, chat_id: int) -> list[int]:
     """Bots the caller may send with that have messages in the chat, most recently active first."""
     bm = BotMessage
     rows = (
@@ -90,7 +90,7 @@ async def send_text_message(
     chat_id: int,
     is_forum: bool,
     body: SendMessageRequest,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Send ``body`` to the chat and return the stored message (``MessageDto`` + ``bot_ids``)."""
     candidates = await candidate_bots(db, access, chat_id)
     if body.bot_id is not None:
@@ -107,7 +107,7 @@ async def send_text_message(
             detail="None of your bots may send to this chat (only bot owners can send)",
         )
 
-    params: Dict[str, Any] = {
+    params: dict[str, Any] = {
         "chat_id": chat_id,
         "text": body.text,
         "disable_notification": body.disable_notification,
@@ -130,9 +130,9 @@ async def send_text_message(
         ).all()
     }
 
-    sent: Optional[Message] = None
+    sent: Message | None = None
     sent_by = 0
-    failure: Optional[HTTPException] = None
+    failure: HTTPException | None = None
     for bot_id in candidates:
         token = tokens.get(bot_id)
         if token is None:
@@ -179,7 +179,7 @@ async def send_text_message(
 
 async def _load_sent(
     db: AsyncSession, access: Access, chat_id: int, message_id: int
-) -> Tuple[Optional[TelegramMessage], List[int]]:
+) -> tuple[TelegramMessage | None, list[int]]:
     tm = TelegramMessage
     row = (
         await db.execute(
@@ -196,9 +196,9 @@ async def _load_sent(
     )
 
 
-def _unlogged_message(sent: Message, bot_id: int) -> Dict[str, Any]:
+def _unlogged_message(sent: Message, bot_id: int) -> dict[str, Any]:
     """Fallback when the database write failed: what Telegram returned (the send succeeded)."""
-    data: Dict[str, Any] = sent.to_dict()
+    data: dict[str, Any] = sent.to_dict()
     data.pop("chat", None)
     data.setdefault("message_type", "text")
     data["bot_ids"] = [bot_id]

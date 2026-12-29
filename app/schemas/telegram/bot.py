@@ -1,4 +1,6 @@
 import re
+from typing import Annotated
+
 from pydantic import (
     BaseModel,
     EmailStr,
@@ -7,8 +9,6 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from typing import Annotated, List, Optional
-
 from telegram import Update
 
 from app.core.constants import BOT_TOKEN_REGEX, USERNAME_REGEX, WEBHOOK_SECRET_REGEX
@@ -19,7 +19,7 @@ class BotTokenRequest(BaseModel):
     token: str = Field(..., min_length=44, max_length=46)
 
     @field_validator("token")
-    def validate_telegram_token(cls: "BotTokenRequest", v: Optional[str]) -> str:
+    def validate_telegram_token(cls: "BotTokenRequest", v: str | None) -> str:
         if not v or not re.match(BOT_TOKEN_REGEX, v):
             raise ValueError("Invalid Telegram bot token format")
 
@@ -29,14 +29,14 @@ class BotTokenRequest(BaseModel):
 class BotResponse(BaseModel):
     id: int
     first_name: str
-    last_name: Optional[str] = None
+    last_name: str | None = None
     username: str
     can_join_groups: bool
     can_read_all_group_messages: bool
     supports_inline_queries: bool
     can_connect_to_business: bool
     has_main_web_app: bool
-    role: Optional[UserBotRole] = None
+    role: UserBotRole | None = None
 
 
 class BotUserResponse(BaseModel):
@@ -47,30 +47,26 @@ class BotUserResponse(BaseModel):
 
 
 class BotUsersResponse(BaseModel):
-    users: List[BotUserResponse]
+    users: list[BotUserResponse]
     limit: int
 
 
 class BotListResponse(BaseModel):
-    bots: List[BotResponse]
+    bots: list[BotResponse]
     limit: int
 
 
 class UserBotUpdateRequest(BaseModel):
-    email: Optional[EmailStr] = None
-    username: Optional[Annotated[str, Field(min_length=4, max_length=16)]] = None
+    email: EmailStr | None = None
+    username: Annotated[str, Field(min_length=4, max_length=16)] | None = None
     role: UserBotRole
 
     @field_validator("username", mode="before")
-    def strip_whitespace(
-        cls: "UserBotUpdateRequest", v: Optional[str]
-    ) -> Optional[str]:
+    def strip_whitespace(cls: "UserBotUpdateRequest", v: str | None) -> str | None:
         return v.strip() if isinstance(v, str) else v
 
     @field_validator("username")
-    def validate_username(
-        cls: "UserBotUpdateRequest", v: Optional[str]
-    ) -> Optional[str]:
+    def validate_username(cls: "UserBotUpdateRequest", v: str | None) -> str | None:
         if v and not re.fullmatch(USERNAME_REGEX, v):
             raise ValueError("Invalid format")
 
@@ -88,16 +84,14 @@ class UserBotUpdateRequest(BaseModel):
 
 
 class WebhookCreateRequest(BaseModel):
-    url: Optional[HttpUrl] = None
-    max_connections: Optional[int] = Field(None, ge=1, le=100)
-    allowed_updates: Optional[List[str]] = None
-    drop_pending_updates: Optional[bool] = None
-    secret_token: Optional[str] = Field(None, min_length=1, max_length=256)
+    url: HttpUrl | None = None
+    max_connections: int | None = Field(None, ge=1, le=100)
+    allowed_updates: list[str] | None = None
+    drop_pending_updates: bool | None = None
+    secret_token: str | None = Field(None, min_length=1, max_length=256)
 
     @field_validator("secret_token")
-    def validate_secret_token(
-        cls: "WebhookCreateRequest", v: Optional[str]
-    ) -> Optional[str]:
+    def validate_secret_token(cls: "WebhookCreateRequest", v: str | None) -> str | None:
         if v is not None and not re.match(WEBHOOK_SECRET_REGEX, v):
             raise ValueError("Invalid secret token format")
 
@@ -105,8 +99,8 @@ class WebhookCreateRequest(BaseModel):
 
     @field_validator("allowed_updates")
     def validate_allowed_updates(
-        cls: "WebhookCreateRequest", v: Optional[List[str]]
-    ) -> Optional[List[str]]:
+        cls: "WebhookCreateRequest", v: list[str] | None
+    ) -> list[str] | None:
         if v is None:
             return v
 

@@ -1,10 +1,11 @@
-from typing import Any, Dict, Union
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi_pagination import Page
-from fastapi_pagination.ext.sqlalchemy import paginate
+from fastapi_pagination.ext.sqlalchemy import apaginate
 from sqlalchemy import select
-from sqlalchemy.orm import joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from app.core.dependencies import require_authorization, require_role
 from app.core.enums import UserRole
@@ -12,13 +13,13 @@ from app.core.limiter import limiter
 from app.core.utils import update_user_bool_field
 from app.db.models.user import User
 from app.db.session import get_db
+from app.schemas.auth import AuthorizedUser
 from app.schemas.user import UserResponse, UserUpdateRequest
 from app.services.bloom_filter import bloom_filter
-from app.schemas.auth import AuthorizedUser
 
 router = APIRouter(prefix="/users", tags=["users"])
 
-common_responses: Dict[Union[int, str], Dict[str, Any]] = {
+common_responses: dict[int | str, dict[str, Any]] = {
     404: {
         "description": "User not found",
         "content": {"application/json": {"example": {"detail": "User not found"}}},
@@ -46,7 +47,7 @@ async def get_all_users(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> Page[UserResponse]:
-    page: Page[Any] = await paginate(db, select(User).order_by(User.created_at))
+    page: Page[Any] = await apaginate(db, select(User).order_by(User.created_at))
     page.items = [UserResponse.model_validate(user) for user in page.items]
 
     return page

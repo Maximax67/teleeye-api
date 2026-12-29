@@ -10,7 +10,6 @@ import json
 import re
 import subprocess
 from pathlib import Path
-from typing import Optional
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -58,7 +57,7 @@ def _gradient(w: int, h: int, hue: float) -> Image.Image:
     return img
 
 
-def _label(img: Image.Image, text: str, size: Optional[int] = None) -> None:
+def _label(img: Image.Image, text: str, size: int | None = None) -> None:
     draw = ImageDraw.Draw(img)
     font = _font(size or max(10, img.width // 12))
     box = draw.textbbox((0, 0), text, font=font)
@@ -141,8 +140,10 @@ def _make(path: Path, kind: str, key: str, w: int, h: int, ext: str) -> None:
             objs = [
                 "<< /Type /Catalog /Pages 2 0 R >>",
                 "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R"
-                " /Resources << /Font << /F1 5 0 R >> >> >>",
+                (
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R"
+                    " /Resources << /Font << /F1 5 0 R >> >> >>"
+                ),
                 f"<< /Length {len(body)} >>\nstream\n{body}\nendstream",
                 "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
             ]
@@ -166,7 +167,7 @@ def mime_of(file_id: str) -> str:
     return MIME.get(file_id.rsplit(".", 1)[-1], "application/octet-stream")
 
 
-def ensure(file_id: str) -> Optional[Path]:
+def ensure(file_id: str) -> Path | None:
     """Path of the (generated) file for ``file_id``; None when the id is unknown."""
     found = PATTERN.match(file_id)
     if not found:

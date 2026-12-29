@@ -2,8 +2,8 @@
 
 import asyncio
 import time
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from sqlalchemy import update
@@ -99,7 +99,7 @@ async def _read_state(db_url: str) -> None:
         assert body["message_id"] == 30
 
         # --- forum: one pointer per topic, chat total = sum over topics ---------------------
-        def forum(mid: int, text_: Optional[str] = None, **kw: Any) -> Message:
+        def forum(mid: int, text_: str | None = None, **kw: Any) -> Message:
             return message(FOREST, mid, text_, forum=True, **kw)
 
         topic = {"forum_topic_created": {"name": "T", "icon_color": 1}}
@@ -163,10 +163,10 @@ async def _threads(db_url: str) -> None:
         await env.add_user("alice")
         await env.add_bots(BOT_A, links={"alice": {BOT_A: UserBotRole.OWNER}})
 
-        def forum(mid: int, text_: Optional[str] = None, **kw: Any) -> Message:
+        def forum(mid: int, text_: str | None = None, **kw: Any) -> Message:
             return message(FOREST, mid, text_, forum=True, **kw)
 
-        def service(mid: int, thread: Optional[int], **body: Any) -> Message:
+        def service(mid: int, thread: int | None, **body: Any) -> Message:
             return forum(mid, None, thread=thread, topic=thread is not None, **body)
 
         await env.ingest(
@@ -219,7 +219,7 @@ async def _threads(db_url: str) -> None:
         status, threads = await env.get(f"/chats/{FOREST}/threads")
         assert status == 200 and threads["is_forum"] is True
 
-        by_id: Dict[int, Dict[str, Any]] = {t["thread_id"]: t for t in threads["items"]}
+        by_id: dict[int, dict[str, Any]] = {t["thread_id"]: t for t in threads["items"]}
         assert set(by_id) == {1, 3, 7, 9, 30}
         assert all(t["kind"] == "topic" for t in by_id.values())
 
@@ -251,7 +251,7 @@ async def _threads(db_url: str) -> None:
             )
             other.login("alice")
             _, threads = await other.get(f"/chats/{FOREST}/threads")
-            general = [t for t in threads["items"] if t["thread_id"] == 1][0]
+            general = next(t for t in threads["items"] if t["thread_id"] == 1)
             assert general["last_message"] is None and general["message_count"] == 0
 
     # --- non-forum chat: reply threads rooted at a message --------------------------------
@@ -274,10 +274,10 @@ async def _threads(db_url: str) -> None:
         items = threads["items"]
         assert [t["thread_id"] for t in items] == [99, 2, 5]  # newest reply first
         assert all(t["kind"] == "reply" and t["unread_count"] == 0 for t in items)
-        five = [t for t in items if t["thread_id"] == 5][0]
+        five = next(t for t in items if t["thread_id"] == 5)
         assert five["message_count"] == 2 and five["last_message"]["message_id"] == 12
         assert five["root_message"]["message_id"] == 5
-        assert [t for t in items if t["thread_id"] == 99][0]["root_message"] is None
+        assert next(t for t in items if t["thread_id"] == 99)["root_message"] is None
 
         _, page = await env.get(f"/chats/{GROUP}/messages", message_thread_id=5)
         assert ids(page) == [5, 11, 12]
@@ -463,7 +463,7 @@ class FakeTelegramBot:
 
         self.world.next_id += 1
         chat_id = kwargs["chat_id"]
-        data: Dict[str, Any] = {
+        data: dict[str, Any] = {
             "message_id": self.world.next_id,
             "date": BASE_DATE + self.world.next_id,
             "chat": {"id": chat_id, "type": "supergroup", "title": f"Chat {chat_id}"},
@@ -483,8 +483,8 @@ class FakeTelegramBot:
 
 class World:
     def __init__(self) -> None:
-        self.calls: List[Any] = []
-        self.outcomes: Dict[int, Optional[Exception]] = {}
+        self.calls: list[Any] = []
+        self.outcomes: dict[int, Exception | None] = {}
         self.next_id = 1000
 
 
@@ -517,7 +517,7 @@ async def _send(db_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
         await env.ingest(BOT_A, message(FOREST, 1, "f", forum=True))
         await env.ingest(BOT_C, message(-1004, 1, "c only"))
         # Bot B was active in GROUP more recently than bot A.
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         await env.set_timestamps(BOT_A, GROUP, now - timedelta(hours=1))
         await env.set_timestamps(BOT_B, GROUP, now)
 

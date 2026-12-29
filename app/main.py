@@ -1,6 +1,7 @@
 import asyncio
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -10,10 +11,10 @@ from slowapi.errors import RateLimitExceeded
 
 from app.core.limiter import limiter
 from app.core.logger import logger
-from app.db.session import setup_db
-from app.routes import api
 from app.core.settings import settings
 from app.core.utils import periodic_cleanup
+from app.db.session import setup_db
+from app.routes import api
 
 
 @asynccontextmanager

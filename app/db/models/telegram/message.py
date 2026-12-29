@@ -1,5 +1,6 @@
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Optional
+
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -9,6 +10,7 @@ from sqlalchemy import (
     Index,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.core.enums import MessageType
 from app.db.base import Base
 
@@ -57,7 +59,7 @@ class TelegramMessage(Base):
     text: Mapped[str] = mapped_column(nullable=True)
     caption: Mapped[str] = mapped_column(nullable=True)
 
-    from_user_id: Mapped[Optional[int]] = mapped_column(
+    from_user_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey("telegram_users.id", ondelete="SET NULL"),
         index=True,
@@ -67,7 +69,7 @@ class TelegramMessage(Base):
         back_populates="messages", foreign_keys=[from_user_id], uselist=False
     )
 
-    sender_chat_id: Mapped[Optional[int]] = mapped_column(
+    sender_chat_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey("telegram_chats.id", ondelete="SET NULL"),
         nullable=True,
@@ -78,13 +80,13 @@ class TelegramMessage(Base):
     )
 
     date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    edit_date: Mapped[Optional[datetime]] = mapped_column(
+    edit_date: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
 
-    sender_boost_count: Mapped[Optional[int]] = mapped_column(nullable=True)
+    sender_boost_count: Mapped[int | None] = mapped_column(nullable=True)
 
-    sender_business_bot_id: Mapped[Optional[int]] = mapped_column(
+    sender_business_bot_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey("telegram_users.id", ondelete="SET NULL"),
         nullable=True,
@@ -94,7 +96,7 @@ class TelegramMessage(Base):
         uselist=False,
     )
 
-    business_connection_id: Mapped[Optional[str]] = mapped_column(nullable=True)
+    business_connection_id: Mapped[str | None] = mapped_column(nullable=True)
 
     is_topic_message: Mapped[bool] = mapped_column(default=False, nullable=False)
     is_automatic_forward: Mapped[bool] = mapped_column(default=False, nullable=False)
@@ -104,16 +106,16 @@ class TelegramMessage(Base):
     is_from_offline: Mapped[bool] = mapped_column(default=False, nullable=False)
     is_paid_post: Mapped[bool] = mapped_column(default=False, nullable=False)
 
-    author_signature: Mapped[Optional[str]] = mapped_column(nullable=True)
-    paid_star_count: Mapped[Optional[int]] = mapped_column(nullable=True)
+    author_signature: Mapped[str | None] = mapped_column(nullable=True)
+    paid_star_count: Mapped[int | None] = mapped_column(nullable=True)
 
-    other_data: Mapped[Dict[str, Any]] = mapped_column(JSON, nullable=True)
+    other_data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=True)
 
-    bots: Mapped[List["BotMessage"]] = relationship(
+    bots: Mapped[list["BotMessage"]] = relationship(
         back_populates="message", passive_deletes=True
     )
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         data = {
             "message_id": self.id,
             "chat": {"id": self.chat_id, "type": ""},

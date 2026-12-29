@@ -1,4 +1,5 @@
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Optional
+
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -7,11 +8,12 @@ from sqlalchemy import (
     String,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.core.enums import ChatType
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
-from app.db.models.telegram.message import TelegramMessage
 from app.db.models.telegram.file import TelegramFile
+from app.db.models.telegram.message import TelegramMessage
 
 if TYPE_CHECKING:
     from app.db.models.telegram.read_messages import ReadMessages
@@ -27,18 +29,16 @@ class TelegramChat(Base, TimestampMixin):
     )
 
     # Basic information
-    title: Mapped[Optional[str]] = mapped_column(nullable=True)
-    username: Mapped[Optional[str]] = mapped_column(
-        String(32), nullable=True, index=True
-    )
-    first_name: Mapped[Optional[str]] = mapped_column(nullable=True)
-    last_name: Mapped[Optional[str]] = mapped_column(nullable=True)
+    title: Mapped[str | None] = mapped_column(nullable=True)
+    username: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    first_name: Mapped[str | None] = mapped_column(nullable=True)
+    last_name: Mapped[str | None] = mapped_column(nullable=True)
 
     is_forum: Mapped[bool] = mapped_column(default=False, nullable=False)
     is_direct_messages: Mapped[bool] = mapped_column(default=False, nullable=True)
 
     # Detailed information
-    personal_chat_id: Mapped[Optional[int]] = mapped_column(
+    personal_chat_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey("telegram_chats.id", ondelete="SET NULL"),
         nullable=True,
@@ -48,7 +48,7 @@ class TelegramChat(Base, TimestampMixin):
         uselist=False,
     )
 
-    parent_chat_id: Mapped[Optional[int]] = mapped_column(
+    parent_chat_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey("telegram_chats.id", ondelete="SET NULL"),
         nullable=True,
@@ -58,17 +58,17 @@ class TelegramChat(Base, TimestampMixin):
         uselist=False,
     )
 
-    pinned_message_id: Mapped[Optional[int]] = mapped_column(
+    pinned_message_id: Mapped[int | None] = mapped_column(
         BigInteger,
         nullable=True,
     )
 
-    photo_small_id: Mapped[Optional[str]] = mapped_column(
+    photo_small_id: Mapped[str | None] = mapped_column(
         String,
         ForeignKey("telegram_files.file_unique_id", ondelete="SET NULL"),
         nullable=True,
     )
-    photo_big_id: Mapped[Optional[str]] = mapped_column(
+    photo_big_id: Mapped[str | None] = mapped_column(
         String,
         ForeignKey("telegram_files.file_unique_id", ondelete="SET NULL"),
         nullable=True,
@@ -85,18 +85,18 @@ class TelegramChat(Base, TimestampMixin):
         uselist=False,
     )
 
-    messages: Mapped[List["TelegramMessage"]] = relationship(
+    messages: Mapped[list["TelegramMessage"]] = relationship(
         back_populates="chat",
         foreign_keys=[TelegramMessage.chat_id],
     )
 
-    other_data: Mapped[Dict[str, Any]] = mapped_column(JSON, nullable=True)
+    other_data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=True)
 
-    read_messages: Mapped[List["ReadMessages"]] = relationship(
+    read_messages: Mapped[list["ReadMessages"]] = relationship(
         back_populates="chat", passive_deletes=True
     )
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "type": self.type.value,

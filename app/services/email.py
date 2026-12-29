@@ -1,5 +1,6 @@
-import httpx
 from typing import Literal
+
+import httpx
 
 from app.core.settings import settings
 

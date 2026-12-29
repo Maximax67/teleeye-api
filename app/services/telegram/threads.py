@@ -5,7 +5,7 @@ single-message look-ups; no endpoint loads every message of a chat.
 """
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,20 +41,20 @@ TOPIC_SERVICE_KEYS = (
 class TopicMeta:
     """What the service messages of a forum chat say about one topic."""
 
-    created_name: Optional[str] = None
-    edited_name: Optional[str] = None
-    reply_name: Optional[str] = None
-    icon_color: Optional[int] = None
-    icon_custom_emoji_id: Optional[str] = None
+    created_name: str | None = None
+    edited_name: str | None = None
+    reply_name: str | None = None
+    icon_color: int | None = None
+    icon_custom_emoji_id: str | None = None
     is_closed: bool = False
     is_hidden: bool = False
 
     @property
-    def name(self) -> Optional[str]:
+    def name(self) -> str | None:
         return self.edited_name or self.created_name or self.reply_name
 
     @property
-    def name_source(self) -> Optional[str]:
+    def name_source(self) -> str | None:
         if self.edited_name:
             return "edited"
         if self.created_name:
@@ -65,22 +65,22 @@ class TopicMeta:
         return None
 
 
-def _as_dict(value: Any) -> Dict[str, Any]:
+def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _first_str(value: Any) -> Optional[str]:
+def _first_str(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def embedded_topic(data: Dict[str, Any]) -> Dict[str, Any]:
+def embedded_topic(data: dict[str, Any]) -> dict[str, Any]:
     """``reply_to_message.forum_topic_created`` of a message (the pseudo reply), if any."""
     return _as_dict(_as_dict(data.get("reply_to_message")).get("forum_topic_created"))
 
 
 async def load_topic_meta(
     db: AsyncSession, access: Access, chat_id: int
-) -> Dict[int, TopicMeta]:
+) -> dict[int, TopicMeta]:
     """Names, icons and open/closed/hidden state taken from the topic service messages."""
     tm = TelegramMessage
     rows = await db.execute(
@@ -99,7 +99,7 @@ async def load_topic_meta(
         .order_by(tm.id)
     )
 
-    meta: Dict[int, TopicMeta] = {}
+    meta: dict[int, TopicMeta] = {}
 
     def of(topic_id: int) -> TopicMeta:
         return meta.setdefault(topic_id, TopicMeta())
@@ -156,8 +156,8 @@ def _apply_embedded(meta: TopicMeta, message: TelegramMessage) -> None:
 
 
 async def _messages_by_id(
-    db: AsyncSession, chat_id: int, ids: List[int]
-) -> Dict[int, TelegramMessage]:
+    db: AsyncSession, chat_id: int, ids: list[int]
+) -> dict[int, TelegramMessage]:
     if not ids:
         return {}
 
@@ -181,7 +181,7 @@ async def list_forum_topics(
     chat_id: int,
     pointers: Pointers,
     unread: Unread,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     tm = TelegramMessage
     topic = effective_topic(tm)
     rows = (
@@ -206,7 +206,7 @@ async def list_forum_topics(
     lookup_ids |= {stats[t][0] for t in nameless if stats[t][0]}
     messages = await _messages_by_id(db, chat_id, sorted(lookup_ids))
 
-    items: List[Dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
     for topic_id, (first_id, last_id, count) in stats.items():
         item = meta.setdefault(topic_id, TopicMeta())
         if not item.name:
@@ -241,7 +241,7 @@ async def list_forum_topics(
 
 async def list_reply_threads(
     db: AsyncSession, access: Access, chat_id: int
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     tm = TelegramMessage
     rows = (
         await db.execute(
@@ -276,7 +276,7 @@ async def list_reply_threads(
             .all()
         )
 
-    items: List[Dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
     for thread_id, (last_id, count) in stats.items():
         last_message = messages.get(last_id)
         root = messages.get(thread_id) if thread_id in visible_ids else None
@@ -303,14 +303,14 @@ async def list_reply_threads(
     return items
 
 
-def _sort_key(item: Dict[str, Any]) -> float:
+def _sort_key(item: dict[str, Any]) -> float:
     last = item["last_message"]
     return float(last["date"]) if last else 0.0
 
 
 async def list_threads(
     db: AsyncSession, access: Access, chat_id: int, is_forum: bool
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """``ThreadsResponse``: topics (forum chats) or reply-thread roots (other chats)."""
     if not is_forum:
         items = await list_reply_threads(db, access, chat_id)

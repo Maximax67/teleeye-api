@@ -1,11 +1,13 @@
-from typing import Any, Dict, Union
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dependencies import require_authorization
+from app.core.enums import UserRole
 from app.core.limiter import configured, limiter, user_or_ip_key
 from app.core.logger import logger
-from app.core.dependencies import require_authorization
 from app.db.models.telegram.bot import Bot
 from app.db.models.telegram.bot_message import BotMessage
 from app.db.models.telegram.message import TelegramMessage
@@ -13,18 +15,26 @@ from app.db.models.user_bot import UserBot
 from app.db.session import get_db
 from app.schemas.auth import AuthorizedUser
 from app.services.telegram.bots import get_telegram_bot_from_encrypted
-from app.core.enums import UserRole
 
 router = APIRouter(prefix="/users", tags=["telegram-users"])
 
-common_responses: Dict[Union[int, str], Dict[str, Any]] = {
+common_responses: dict[int | str, dict[str, Any]] = {
     404: {
         "description": "User not found or avatar not available",
         "content": {"application/json": {"example": {"detail": "Avatar not found"}}},
     },
-    403: {"description": "Forbidden", "content": {"application/json": {"example": {"detail": "Forbidden"}}}},
-    401: {"description": "Unauthorized", "content": {"application/json": {"example": {"detail": "Invalid token"}}}},
-    502: {"description": "Telegram API Error", "content": {"application/json": {"example": {"detail": "Telegram API Error"}}}},
+    403: {
+        "description": "Forbidden",
+        "content": {"application/json": {"example": {"detail": "Forbidden"}}},
+    },
+    401: {
+        "description": "Unauthorized",
+        "content": {"application/json": {"example": {"detail": "Invalid token"}}},
+    },
+    502: {
+        "description": "Telegram API Error",
+        "content": {"application/json": {"example": {"detail": "Telegram API Error"}}},
+    },
 }
 
 
@@ -87,8 +97,8 @@ async def get_user_avatar(
         # get_chat on a user_id returns private chat info including profile photo
         chat_info = await telegram_bot.get_chat(user_id)
     except Exception as e:
-        logger.error(f"Failed to get chat info for user {user_id}: {e}")
-        raise HTTPException(status_code=502, detail="Telegram API Error")
+        logger.exception("Failed to get chat info for user %s", user_id)
+        raise HTTPException(status_code=502, detail="Telegram API Error") from e
 
     if not chat_info.photo:
         raise HTTPException(status_code=404, detail="Avatar not found")
@@ -97,8 +107,8 @@ async def get_user_avatar(
         avatar_file = await chat_info.photo.get_small_file()
         avatar_bytes = await avatar_file.download_as_bytearray()
     except Exception as e:
-        logger.error(f"Failed to download avatar for user {user_id}: {e}")
-        raise HTTPException(status_code=502, detail="Telegram API Error")
+        logger.exception("Failed to download avatar for user %s", user_id)
+        raise HTTPException(status_code=502, detail="Telegram API Error") from e
 
     return Response(
         content=bytes(avatar_bytes),

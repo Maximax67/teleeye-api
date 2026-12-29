@@ -1,23 +1,26 @@
 import json
 import re
-from typing import Any, AsyncGenerator, Dict, List, Tuple, Union
+from collections.abc import AsyncGenerator
+from typing import Any
+
+import httpx
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
-import httpx
 from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from telegram import Chat, ChatFullInfo, Message, Update, User as UpdateUser
+from telegram import Chat, ChatFullInfo, Message, Update
+from telegram import User as UpdateUser
 
-from app.core.crypto import crypto
-from app.core.settings import settings
 from app.core.constants import (
     BOT_TOKEN_REGEX,
     EDITED_MESSAGE_RETURNED_METHODS,
     MESSAGE_RETURNED_METHODS,
 )
+from app.core.crypto import crypto
 from app.core.enums import ChatType, CryptoInfo
-from app.core.utils import remove_fields
 from app.core.logger import logger
+from app.core.settings import settings
+from app.core.utils import remove_fields
 from app.db.models.telegram.bot import Bot
 from app.db.models.telegram.bot_message import BotMessage
 from app.db.models.telegram.chat import TelegramChat
@@ -33,7 +36,7 @@ from app.services.telegram.entity_logger import (
 )
 
 
-async def _ensure_chats_exist_batch(db: AsyncSession, chats: List[Chat]) -> None:
+async def _ensure_chats_exist_batch(db: AsyncSession, chats: list[Chat]) -> None:
     """Insert minimal TelegramChat rows for any chats that are not yet in the DB.
 
     This must be called *before* setting foreign-key fields like
@@ -49,7 +52,7 @@ async def _ensure_chats_exist_batch(db: AsyncSession, chats: List[Chat]) -> None
         return
 
     # Deduplicate by id in case personal_chat and parent_chat share the same id.
-    unique: Dict[int, Chat] = {c.id: c for c in chats}
+    unique: dict[int, Chat] = {c.id: c for c in chats}
     chat_ids = list(unique.keys())
 
     # autoflush will push any pending inserts before this SELECT, so the result
@@ -77,9 +80,9 @@ async def _ensure_chats_exist_batch(db: AsyncSession, chats: List[Chat]) -> None
                 )
             )
             new_added = True
-        except Exception as exc:
-            logger.error(
-                f"_ensure_chats_exist_batch: failed to add chat {chat.id}: {exc}"
+        except Exception:
+            logger.exception(
+                "_ensure_chats_exist_batch: failed to add chat %s", chat.id
             )
 
     # Flush so the INSERTs are visible to the DB before we set FK columns.
@@ -128,7 +131,7 @@ async def log_user(db: AsyncSession, user: UpdateUser) -> None:
     existing_user.is_premium = bool(user.is_premium)
 
 
-async def log_users(db: AsyncSession, users: Dict[int, UpdateUser]) -> None:
+async def log_users(db: AsyncSession, users: dict[int, UpdateUser]) -> None:
     existing_users_q = await db.execute(
         select(TelegramUser).where(TelegramUser.id.in_(users.keys()))
     )
@@ -158,7 +161,7 @@ async def log_users(db: AsyncSession, users: Dict[int, UpdateUser]) -> None:
             u.is_premium = bool(user.is_premium)
 
 
-async def log_chats(db: AsyncSession, chats: Dict[int, Chat]) -> None:
+async def log_chats(db: AsyncSession, chats: dict[int, Chat]) -> None:
     existing_chats_q = await db.execute(
         select(TelegramChat).where(TelegramChat.id.in_(chats.keys()))
     )
@@ -195,7 +198,7 @@ async def log_new_chat_full_info(
     db: AsyncSession, chat: ChatFullInfo, bot_id: int
 ) -> None:
     # Ensure personal_chat / parent_chat rows exist before we reference them via FK.
-    ref_chats: List[Chat] = []
+    ref_chats: list[Chat] = []
     if chat.personal_chat:
         ref_chats.append(chat.personal_chat)
     if chat.parent_chat:
@@ -232,7 +235,7 @@ async def log_chat_full_info(db: AsyncSession, chat: ChatFullInfo, bot_id: int) 
     # Ensure personal_chat / parent_chat rows exist before we reference them via FK.
     # This must happen before the SELECT below so that autoflush writes the new
     # rows and makes them visible to the subsequent UPDATE statement.
-    ref_chats: List[Chat] = []
+    ref_chats: list[Chat] = []
     if chat.personal_chat:
         ref_chats.append(chat.personal_chat)
     if chat.parent_chat:
@@ -278,7 +281,7 @@ async def log_chat_full_info(db: AsyncSession, chat: ChatFullInfo, bot_id: int) 
 
 
 async def fetch_new_chat_info(
-    db: AsyncSession, chat_id: Union[int, str], token: str, bot_id: int
+    db: AsyncSession, chat_id: int | str, token: str, bot_id: int
 ) -> ChatFullInfo:
     bot = get_telegram_bot(token)
     chat_info = await bot.get_chat(chat_id)
@@ -289,8 +292,8 @@ async def fetch_new_chat_info(
 
 async def log_telegram_request(
     db: AsyncSession,
-    req: Dict[str, Any],
-    data: Union[Dict[str, Any], List[Dict[str, Any]], bool],
+    req: dict[str, Any],
+    data: dict[str, Any] | list[dict[str, Any]] | bool,
     method: str,
     bot_id: int,
     token: str,
@@ -300,8 +303,8 @@ async def log_telegram_request(
 
     if isinstance(data, list):
         if method == "getUpdates":
-            updated_messages: List[Message] = []
-            updates: List[Update] = []
+            updated_messages: list[Message] = []
+            updates: list[Update] = []
             for update_dict in data:
                 update = Update.de_json(update_dict)
                 updates.append(update)
@@ -318,7 +321,7 @@ async def log_telegram_request(
                 await update_message(db, message, bot_id, skip_log=True)
 
         elif method == "sendMediaGroup":
-            messages: List[Message] = []
+            messages: list[Message] = []
             for message_dict in data:
                 message = Message.de_json(message_dict)
                 messages.append(message)
@@ -387,7 +390,7 @@ async def log_telegram_request(
                 chat_id = (await fetch_new_chat_info(db, chat_id, token, bot_id)).id
 
             msg_by_id = {msg.id: msg for msg in original_db_msgs}
-            copied_messages: List[Tuple[TelegramMessage, int]] = []
+            copied_messages: list[tuple[TelegramMessage, int]] = []
 
             for orig_id, copied_id in zip(original_message_ids, copied_ids):
                 msg = msg_by_id.get(orig_id)
@@ -397,7 +400,7 @@ async def log_telegram_request(
             if not copied_messages:
                 return
 
-            new_messages: List[Message] = []
+            new_messages: list[Message] = []
             for original, new_id in copied_messages:
                 msg_dict = original.to_dict()
 
@@ -424,7 +427,7 @@ async def log_telegram_request(
     if method == "getChatFullInfo":
         chat_info = ChatFullInfo.de_json(data)
 
-        chats_to_log: Dict[int, Chat] = {}
+        chats_to_log: dict[int, Chat] = {}
         if chat_info.personal_chat:
             chats_to_log[chat_info.personal_chat.id] = chat_info.personal_chat
 
@@ -584,13 +587,16 @@ async def proxy_request(
 
     try:
         body_dict = json.loads(body) if body else {}
-    except Exception:
+    except (
+        ValueError,
+        RecursionError,
+    ) as e:  # not JSON, not UTF-8 or nested too deeply
         raise HTTPException(
             status_code=404,
             detail="JSON request expected",
-        )
+        ) from e
 
-    merged_request: Dict[str, Any] = query_params | body_dict
+    merged_request: dict[str, Any] = query_params | body_dict
 
     async with httpx.AsyncClient(
         timeout=settings.TELEGRAM_API_REDIRECT_TIMEOUT
@@ -605,9 +611,9 @@ async def proxy_request(
 
             if resp.status_code == 200:
                 try:
-                    json_response: Dict[str, Any] = resp.json()
+                    json_response: dict[str, Any] = resp.json()
                     if json_response.get("ok"):
-                        result: Union[Dict[str, Any], List[Dict[str, Any]], bool] = (
+                        result: dict[str, Any] | list[dict[str, Any]] | bool = (
                             json_response.get("result", {})
                         )
                         await log_telegram_request(

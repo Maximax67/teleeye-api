@@ -1,14 +1,15 @@
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
-from sqlalchemy.orm import joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
+
 from app.db.models.telegram.message import TelegramMessage
 from app.db.models.user_bot import UserBot
 
 
-async def parse_bot_param(bot: Optional[str]) -> Optional[Set[int]]:
+async def parse_bot_param(bot: str | None) -> set[int] | None:
     if not bot:
         return None
     try:
@@ -21,7 +22,7 @@ async def parse_bot_param(bot: Optional[str]) -> Optional[Set[int]]:
 
 
 async def check_bot_access(
-    db: AsyncSession, user_id: int, requested_bot_ids: Optional[Set[int]], is_admin: bool
+    db: AsyncSession, user_id: int, requested_bot_ids: set[int] | None, is_admin: bool
 ) -> None:
     if not requested_bot_ids or is_admin:
         return
@@ -40,7 +41,7 @@ async def check_bot_access(
         )
 
 
-def serialize_message(message: TelegramMessage) -> Dict[str, Any]:
+def serialize_message(message: TelegramMessage) -> dict[str, Any]:
     data = message.to_dict()
     data.pop("chat", None)
 
@@ -54,7 +55,7 @@ def serialize_message(message: TelegramMessage) -> Dict[str, Any]:
     return data
 
 
-def get_message_options() -> List[Any]:
+def get_message_options() -> list[Any]:
     return [
         joinedload(TelegramMessage.from_user),
         joinedload(TelegramMessage.sender_chat),

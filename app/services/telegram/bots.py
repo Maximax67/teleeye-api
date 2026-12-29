@@ -1,17 +1,15 @@
-from typing import Optional, Tuple
-
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, tuple_
-from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload, selectinload
 from telegram import Bot as TelegramBot
 
 from app.core.crypto import crypto
-from app.core.settings import settings
 from app.core.enums import CryptoInfo, UserBotRole, UserRole
+from app.core.settings import settings
 from app.db.models.telegram.bot import Bot
-from app.db.models.telegram.bot_message import BotMessage
 from app.db.models.telegram.bot_file import BotFile
+from app.db.models.telegram.bot_message import BotMessage
 from app.db.models.user_bot import UserBot
 from app.schemas.auth import AuthorizedUser
 from app.schemas.telegram.bot import BotResponse
@@ -39,7 +37,7 @@ async def get_user_bot(
     db: AsyncSession,
     preload_webhook: bool = False,
     preload_telegram_user: bool = False,
-) -> Tuple[Bot, UserBotRole]:
+) -> tuple[Bot, UserBotRole]:
     stmt = (
         select(Bot, UserBot.role)
         .outerjoin(Bot.users.and_(UserBot.user_id == current_user.id))
@@ -72,12 +70,12 @@ async def get_user_bot(
 
 async def get_userbot_mapping(
     session: AsyncSession, bot_id: int, user_id: int
-) -> Optional[UserBot]:
+) -> UserBot | None:
     stmt = select(UserBot).where(UserBot.bot_id == bot_id, UserBot.user_id == user_id)
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
-def make_bot_response(bot: Bot, role: Optional[UserBotRole]) -> BotResponse:
+def make_bot_response(bot: Bot, role: UserBotRole | None) -> BotResponse:
     return BotResponse(
         id=bot.id,
         first_name=bot.telegram_user.first_name,
@@ -151,7 +149,7 @@ async def get_bot_by_id(
 
 async def get_bot_by_chat(
     db: AsyncSession, chat_id: int, current_user: AuthorizedUser
-) -> Tuple[int, TelegramBot]:
+) -> tuple[int, TelegramBot]:
     if current_user.role in (UserRole.ADMIN, UserRole.GOD):
         q = (
             select(Bot.id, Bot.token)
@@ -187,9 +185,9 @@ async def get_file_and_bot_token(
     db: AsyncSession,
     file_unique_id: str,
     current_user: AuthorizedUser,
-    bot_id: Optional[int] = None,
-    preload_file: Optional[bool] = False,
-) -> Tuple[BotFile, bytes]:
+    bot_id: int | None = None,
+    preload_file: bool | None = False,
+) -> tuple[BotFile, bytes]:
     if current_user.role in (UserRole.ADMIN, UserRole.GOD):
         q = (
             select(Bot.token, BotFile)

@@ -1,4 +1,3 @@
-from typing import Optional
 from pydantic import HttpUrl, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,15 +15,17 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRES_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRES_DAYS: int = 30
-    JWT_ISSUER: Optional[str] = None
-    JWT_AUDIENCE: Optional[str] = None
+    JWT_ISSUER: str | None = None
+    JWT_AUDIENCE: str | None = None
 
     AES_TOKEN: SecretStr
-    AES_TOKEN_SALT: Optional[SecretStr] = None
+    AES_TOKEN_SALT: SecretStr | None = None
 
     MAX_USER_SESSIONS: int = 30
     MAX_USER_BOTS: int = 10
     MAX_USER_BOT_LINKS: int = 30
+    MAX_USER_FOLDERS: int = 20
+    MAX_FOLDER_CHATS: int = 200
 
     # Rate limits use slowapi syntax. The ones below are keyed per user (verified JWT
     # subject, falling back to the client IP); auth endpoints keep their strict per-IP limits.
@@ -57,4 +58,5 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env")
 
 
-settings = Settings(**{})
+# The values come from the environment; unpacking an empty dict tells mypy not to expect arguments.
+settings = Settings(**{})  # noqa: PIE804

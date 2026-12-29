@@ -3,6 +3,7 @@ mypy
 types-passlib
 # tests
 pytest
+pillow
 aiosqlite
 pixeltable-pgserver
 psycopg2-binary

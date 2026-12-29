@@ -1,6 +1,8 @@
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Optional
+
 from sqlalchemy import BigInteger, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
 from app.db.models.telegram.message import TelegramMessage
@@ -15,21 +17,21 @@ class TelegramUser(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
     first_name: Mapped[str] = mapped_column(nullable=False)
-    last_name: Mapped[Optional[str]] = mapped_column(nullable=True)
-    username: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    last_name: Mapped[str | None] = mapped_column(nullable=True)
+    username: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
-    language_code: Mapped[Optional[str]] = mapped_column(nullable=True)
-    is_premium: Mapped[Optional[bool]] = mapped_column(nullable=False)
+    language_code: Mapped[str | None] = mapped_column(nullable=True)
+    is_premium: Mapped[bool | None] = mapped_column(nullable=False)
     is_bot: Mapped[bool] = mapped_column(nullable=False)
 
     bot: Mapped[Optional["Bot"]] = relationship(
         back_populates="telegram_user", uselist=False
     )
-    messages: Mapped[List["TelegramMessage"]] = relationship(
+    messages: Mapped[list["TelegramMessage"]] = relationship(
         foreign_keys=[TelegramMessage.from_user_id], back_populates="from_user"
     )
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "is_bot": self.is_bot,

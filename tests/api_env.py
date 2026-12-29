@@ -1,7 +1,7 @@
 """A real database + the FastAPI app, for endpoint-level tests (SQLite and PostgreSQL)."""
 
 from types import TracebackType
-from typing import Any, Dict, List, Optional, Tuple, Type
+from typing import Any, Self
 
 import httpx
 from sqlalchemy import update
@@ -34,18 +34,18 @@ BASE_DATE = 1_700_000_000
 def message(
     chat_id: int,
     message_id: int,
-    text: Optional[str] = "m",
+    text: str | None = "m",
     *,
     sender: int = 42,
     sender_is_bot: bool = False,
     forum: bool = False,
-    thread: Optional[int] = None,
+    thread: int | None = None,
     topic: bool = False,
-    title: Optional[str] = None,
+    title: str | None = None,
     **extra: Any,
 ) -> Message:
     """A Bot API message; ``date`` grows with ``message_id`` so ids and dates agree."""
-    chat: Dict[str, Any] = {
+    chat: dict[str, Any] = {
         "id": chat_id,
         "type": "private" if chat_id > 0 else "supergroup",
     }
@@ -56,7 +56,7 @@ def message(
         if forum:
             chat["is_forum"] = True
 
-    data: Dict[str, Any] = {
+    data: dict[str, Any] = {
         "message_id": message_id,
         "date": BASE_DATE + message_id,
         "chat": chat,
@@ -78,10 +78,10 @@ class Env:
 
     def __init__(self, db_url: str) -> None:
         self.db_url = db_url
-        self.users: Dict[str, AuthorizedUser] = {}
-        self.current: Optional[AuthorizedUser] = None
+        self.users: dict[str, AuthorizedUser] = {}
+        self.current: AuthorizedUser | None = None
 
-    async def __aenter__(self) -> "Env":
+    async def __aenter__(self) -> Self:
         self.engine: AsyncEngine = create_async_engine(self.db_url)
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
@@ -101,9 +101,9 @@ class Env:
 
     async def __aexit__(
         self,
-        exc_type: Optional[Type[BaseException]],
-        exc: Optional[BaseException],
-        tb: Optional[TracebackType],
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
     ) -> None:
         await self.client.aclose()
         fastapi_app.dependency_overrides.clear()
@@ -141,7 +141,7 @@ class Env:
         return authorized
 
     async def add_bots(
-        self, *bot_ids: int, links: Optional[Dict[str, Dict[int, UserBotRole]]] = None
+        self, *bot_ids: int, links: dict[str, dict[int, UserBotRole]] | None = None
     ) -> None:
         """Create bots; ``links = {"alice": {101: UserBotRole.OWNER}}`` links users to them."""
         async with self.factory() as db:
@@ -172,19 +172,27 @@ class Env:
     async def session(self) -> AsyncSession:
         return self.factory()
 
-    async def get(self, path: str, **params: Any) -> Tuple[int, Any]:
+    async def get(self, path: str, **params: Any) -> tuple[int, Any]:
         response = await self.client.get(f"/telegram{path}", params=_clean(params))
         return response.status_code, _json(response)
 
     async def put(
-        self, path: str, body: Dict[str, Any], **params: Any
-    ) -> Tuple[int, Any]:
+        self, path: str, body: dict[str, Any], **params: Any
+    ) -> tuple[int, Any]:
         response = await self.client.put(
             f"/telegram{path}", json=body, params=_clean(params)
         )
         return response.status_code, _json(response)
 
-    async def post(self, path: str, body: Dict[str, Any]) -> httpx.Response:
+    async def patch(
+        self, path: str, body: dict[str, Any], **params: Any
+    ) -> tuple[int, Any]:
+        response = await self.client.patch(
+            f"/telegram{path}", json=body, params=_clean(params)
+        )
+        return response.status_code, _json(response)
+
+    async def post(self, path: str, body: dict[str, Any]) -> httpx.Response:
         return await self.client.post(f"/telegram{path}", json=body)
 
     async def delete(self, path: str, **params: Any) -> int:
@@ -192,7 +200,7 @@ class Env:
         return response.status_code
 
 
-def _clean(params: Dict[str, Any]) -> Dict[str, Any]:
+def _clean(params: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in params.items() if v is not None}
 
 
@@ -200,5 +208,5 @@ def _json(response: httpx.Response) -> Any:
     return response.json() if response.content else None
 
 
-def ids(page: Dict[str, Any]) -> List[int]:
+def ids(page: dict[str, Any]) -> list[int]:
     return [item["message_id"] for item in page["items"]]

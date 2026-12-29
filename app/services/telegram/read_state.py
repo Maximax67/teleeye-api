@@ -9,33 +9,39 @@
   stale a pointer is; counts are therefore capped at ``UNREAD_CAP``.
 """
 
-from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import BigInteger, Select, case, func, literal_column, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
+from app.db.models.telegram.bot_message import BotMessage
 from app.db.models.telegram.message import TelegramMessage
 from app.db.models.telegram.read_messages import ReadMessages
 from app.services.telegram.access import (
     GENERAL_TOPIC_ID,
     Access,
+    bot_condition,
     effective_topic,
     not_from_own_bots,
     thread_scope,
     visible_message,
 )
+from app.services.telegram.upsert import dialect_insert
 
 UNREAD_WINDOW = 1000
 UNREAD_CAP = 1000
 _UNION_CHUNK = 40
+_UPSERT_CHUNK = 500
 
 AnySelect = Select[*tuple[Any, ...]]
 
 # chat id -> thread id -> message id of the pointer
-Pointers = Dict[int, Dict[int, int]]
+Pointers = dict[int, dict[int, int]]
 # chat id -> thread id -> unread count
-Unread = Dict[int, Dict[int, int]]
+Unread = dict[int, dict[int, int]]
 
 
 async def load_pointers(
@@ -64,7 +70,7 @@ def _unread_select(
     is_forum: bool,
     pointers: Mapping[int, int],
     last_id: int,
-) -> Optional[AnySelect]:
+) -> AnySelect | None:
     """``(chat_id, thread_id, n)`` rows for one chat, or None when nothing can be unread."""
     if not pointers:
         return None
@@ -105,11 +111,11 @@ def _unread_select(
 async def unread_counts(
     db: AsyncSession,
     access: Access,
-    chats: Sequence[Tuple[int, bool, int]],
+    chats: Sequence[tuple[int, bool, int]],
     pointers: Pointers,
 ) -> Unread:
     """Unread per ``(chat, thread)``; ``chats`` holds ``(chat_id, is_forum, last_visible_id)``."""
-    selects: List[AnySelect] = []
+    selects: list[AnySelect] = []
     for chat_id, is_forum, last_id in chats:
         stmt = _unread_select(
             access, chat_id, is_forum, pointers.get(chat_id, {}), last_id
@@ -137,8 +143,8 @@ async def newest_visible_id(
     access: Access,
     chat_id: int,
     *,
-    forum_thread: Optional[int] = None,
-) -> Optional[int]:
+    forum_thread: int | None = None,
+) -> int | None:
     """Highest visible message id of the chat, or of one forum topic."""
     tm = TelegramMessage
     conditions = [tm.chat_id == chat_id, visible_message(access, tm)]
@@ -152,42 +158,62 @@ async def newest_visible_id(
     return int(result) if result is not None else None
 
 
+async def newest_visible_ids(
+    db: AsyncSession, access: Access, chat_ids: Sequence[int]
+) -> dict[int, int]:
+    """Highest visible message id of each chat (chats without one are left out)."""
+    if not chat_ids:
+        return {}
+
+    bm = aliased(BotMessage)
+    rows = await db.execute(
+        select(bm.chat_id, func.max(bm.message_id))
+        .where(bm.chat_id.in_(list(chat_ids)), bot_condition(access, bm.bot_id))
+        .group_by(bm.chat_id)
+    )
+
+    return {int(chat_id): int(last_id) for chat_id, last_id in rows.all()}
+
+
+async def _upsert_pointers(
+    db: AsyncSession, user_id: int, targets: Sequence[tuple[int, int, int]]
+) -> None:
+    """Monotonic upsert of ``(chat_id, thread_id, message_id)`` read pointers."""
+    now = datetime.now(UTC)
+    for start in range(0, len(targets), _UPSERT_CHUNK):
+        stmt = dialect_insert(db)(ReadMessages).values(
+            [
+                {
+                    "user_id": user_id,
+                    "chat_id": chat_id,
+                    "message_thread_id": thread_id,
+                    "message_id": message_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                for chat_id, thread_id, message_id in targets[
+                    start : start + _UPSERT_CHUNK
+                ]
+            ]
+        )
+        await db.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[
+                    ReadMessages.user_id,
+                    ReadMessages.chat_id,
+                    ReadMessages.message_thread_id,
+                ],
+                set_={"message_id": stmt.excluded.message_id, "updated_at": now},
+                where=ReadMessages.message_id < stmt.excluded.message_id,
+            )
+        )
+
+
 async def advance_pointer(
     db: AsyncSession, user_id: int, chat_id: int, thread_id: int, message_id: int
 ) -> int:
     """Monotonic upsert (the pointer never moves backwards); returns the stored pointer."""
-    dialect = db.get_bind().dialect.name
-    dialect_insert: Callable[..., Any]
-    if dialect == "postgresql":
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-        dialect_insert = pg_insert
-    elif dialect == "sqlite":
-        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-
-        dialect_insert = sqlite_insert
-    else:  # pragma: no cover - the app only supports these two
-        raise NotImplementedError(f"Unsupported database dialect: {dialect}")
-
-    now = datetime.now(timezone.utc)
-    stmt = dialect_insert(ReadMessages).values(
-        user_id=user_id,
-        chat_id=chat_id,
-        message_thread_id=thread_id,
-        message_id=message_id,
-        created_at=now,
-        updated_at=now,
-    )
-    stmt = stmt.on_conflict_do_update(
-        index_elements=[
-            ReadMessages.user_id,
-            ReadMessages.chat_id,
-            ReadMessages.message_thread_id,
-        ],
-        set_={"message_id": stmt.excluded.message_id, "updated_at": now},
-        where=ReadMessages.message_id < stmt.excluded.message_id,
-    )
-    await db.execute(stmt)
+    await _upsert_pointers(db, user_id, [(chat_id, thread_id, message_id)])
 
     stored = await db.execute(
         select(ReadMessages.message_id).where(
@@ -198,3 +224,31 @@ async def advance_pointer(
     )
 
     return int(stored.scalar_one())
+
+
+async def mark_all_read(
+    db: AsyncSession, access: Access, chats: Sequence[tuple[int, bool]]
+) -> None:
+    """Read everything visible in the given ``(chat_id, is_forum)`` chats.
+
+    A forum gets one pointer per topic, any other chat its single pointer. The caller
+    commits.
+    """
+    targets: list[tuple[int, int, int]] = []
+
+    plain = [chat_id for chat_id, is_forum in chats if not is_forum]
+    for chat_id, last_id in (await newest_visible_ids(db, access, plain)).items():
+        targets.append((chat_id, GENERAL_TOPIC_ID, last_id))
+
+    forums = [chat_id for chat_id, is_forum in chats if is_forum]
+    if forums:
+        tm = TelegramMessage
+        topic = effective_topic(tm)
+        rows = await db.execute(
+            select(tm.chat_id, topic, func.max(tm.id))
+            .where(tm.chat_id.in_(forums), visible_message(access, tm))
+            .group_by(tm.chat_id, topic)
+        )
+        targets.extend((int(c), int(t), int(m)) for c, t, m in rows.all())
+
+    await _upsert_pointers(db, access.user_id, [t for t in targets if t[2] > 0])

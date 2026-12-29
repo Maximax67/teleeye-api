@@ -1,53 +1,53 @@
 import json
 import secrets
+from typing import Any
 from urllib.parse import urljoin
-from typing import Dict, Any, Union, List, Optional
 
 import httpx
 from fastapi import (
     APIRouter,
     Depends,
-    HTTPException,
     Header,
+    HTTPException,
     Query,
     Request,
     Response,
 )
 from sqlalchemy import select
-from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload, selectinload
 from telegram import Message, Update
 from telegram.error import TelegramError
 
 from app.core.crypto import crypto
-from app.core.settings import settings
+from app.core.dependencies import require_authorization
+from app.core.enums import CryptoInfo, UserBotRole, UserRole
 from app.core.limiter import configured, limiter
 from app.core.logger import logger
+from app.core.settings import settings
 from app.db.models.telegram.bot import Bot
 from app.db.models.telegram.bot_webhook import BotWebhook
 from app.db.models.telegram.user import TelegramUser
 from app.db.models.user import User
 from app.db.models.user_bot import UserBot
 from app.db.session import get_db
-from app.core.enums import CryptoInfo, UserBotRole, UserRole
+from app.schemas.auth import AuthorizedUser
 from app.schemas.common_responses import DetailResponse
 from app.schemas.telegram.bot import (
     BotListResponse,
-    BotTokenRequest,
     BotResponse,
+    BotTokenRequest,
     BotUserResponse,
     BotUsersResponse,
     UserBotUpdateRequest,
     WebhookCreateRequest,
 )
-from app.core.dependencies import require_authorization
-from app.schemas.auth import AuthorizedUser
 from app.services.telegram.bots import (
     get_bot_users_count,
+    get_telegram_bot,
     get_user_bot,
     get_user_bots_count,
     get_userbot_mapping,
-    get_telegram_bot,
     make_bot_response,
     remove_extra_bot_links,
 )
@@ -56,7 +56,7 @@ from app.services.telegram.logger import proxy_file_request, proxy_request
 
 router = APIRouter(prefix="/bots", tags=["telegram-bots"])
 
-common_responses: Dict[Union[int, str], Dict[str, Any]] = {
+common_responses: dict[int | str, dict[str, Any]] = {
     409: {
         "description": "User is already in relationship with bot",
         "content": {
@@ -87,7 +87,7 @@ common_responses: Dict[Union[int, str], Dict[str, Any]] = {
     },
 }
 
-user_op_responses: Dict[Union[int, str], Dict[str, Any]] = {
+user_op_responses: dict[int | str, dict[str, Any]] = {
     401: common_responses[401],
     403: common_responses[403],
     404: common_responses[404],
@@ -144,7 +144,7 @@ async def create_or_transfer_bot(
         .options(selectinload(TelegramUser.bot))
         .where(TelegramUser.id == me.id)
     )
-    existing_user: Optional[TelegramUser] = q.scalar_one_or_none()
+    existing_user: TelegramUser | None = q.scalar_one_or_none()
 
     if existing_user is None:
         user_bots_count = await get_user_bots_count(db, current_user.id)
@@ -283,7 +283,7 @@ async def list_bots(
     current_user: AuthorizedUser = Depends(require_authorization),
     db: AsyncSession = Depends(get_db),
 ) -> BotListResponse:
-    bots: List[BotResponse] = []
+    bots: list[BotResponse] = []
     if current_user.role not in (UserRole.ADMIN, UserRole.GOD):
         q = await db.execute(
             select(UserBot)
@@ -301,7 +301,7 @@ async def list_bots(
             limit=settings.MAX_USER_BOTS,
         )
 
-    q = await db.execute(
+    rows = await db.execute(
         select(Bot, UserBot.role)
         .outerjoin(
             UserBot, (UserBot.bot_id == Bot.id) & (UserBot.user_id == current_user.id)
@@ -309,21 +309,8 @@ async def list_bots(
         .options(joinedload(Bot.telegram_user))
     )
 
-    for bot, role in q.all():
-        bots.append(
-            BotResponse(
-                id=bot.id,
-                first_name=bot.telegram_user.first_name,
-                last_name=bot.telegram_user.last_name,
-                username=bot.telegram_user.username,
-                can_join_groups=bot.can_join_groups,
-                can_read_all_group_messages=bot.can_read_all_group_messages,
-                supports_inline_queries=bot.supports_inline_queries,
-                can_connect_to_business=bot.can_connect_to_business,
-                has_main_web_app=bot.has_main_web_app,
-                role=role,
-            )
-        )
+    for bot, role in rows.all():
+        bots.append(make_bot_response(bot, role))
 
     return BotListResponse(
         bots=bots,
@@ -424,7 +411,7 @@ async def get_bot_users(
         if user_role != UserBotRole.OWNER:
             raise HTTPException(status_code=403, detail="Forbidden")
 
-    users: List[BotUserResponse] = []
+    users: list[BotUserResponse] = []
     for bot_user in bot.users:
         user = bot_user.user
         users.append(
@@ -695,7 +682,7 @@ async def set_webhook(
     )
 
     q = await db.execute(select(BotWebhook).where(BotWebhook.bot_id == bot.id))
-    existing_webhook: Optional[BotWebhook] = q.scalar_one_or_none()
+    existing_webhook: BotWebhook | None = q.scalar_one_or_none()
     if existing_webhook is None:
         db.add(
             BotWebhook(
@@ -718,7 +705,7 @@ async def set_webhook(
 
 @router.get(
     "/{bot_id}/webhook",
-    response_model=Dict[str, Any],
+    response_model=dict[str, Any],
     responses={
         404: webhook_not_found_response,
         403: common_responses[403],
@@ -733,7 +720,7 @@ async def get_webhook_info(
     response: Response,
     current_user: AuthorizedUser = Depends(require_authorization),
     db: AsyncSession = Depends(get_db),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     bot, role = await get_user_bot(bot_id, current_user, db, preload_webhook=True)
 
     if role != UserBotRole.OWNER and current_user.role not in (
@@ -838,7 +825,7 @@ async def handle_update(
     body_dict = json.loads(body)
 
     try:
-        updated_message: Optional[Message] = None
+        updated_message: Message | None = None
         update = Update.de_json(body_dict)
         if update.edited_message:
             updated_message = update.edited_message
@@ -881,8 +868,9 @@ async def handle_update(
                     content=body,
                     headers=headers,
                 )
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            # the redirect target is the user's own server: it must never fail the webhook
+            logger.exception("Failed to forward an update of bot %s", bot_id)
 
     return Response(status_code=200)
 

@@ -1,4 +1,3 @@
-from typing import Optional
 from pydantic import BaseModel, ConfigDict
 
 from app.core.enums import UserRole
@@ -16,8 +15,8 @@ class UserResponse(BaseModel):
 
 
 class UserUpdateRequest(BaseModel):
-    email: Optional[str] = None
-    username: Optional[str] = None
-    is_banned: Optional[bool] = None
-    email_verified: Optional[bool] = None
-    role: Optional[UserRole] = None
+    email: str | None = None
+    username: str | None = None
+    is_banned: bool | None = None
+    email_verified: bool | None = None
+    role: UserRole | None = None

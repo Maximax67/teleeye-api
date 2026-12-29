@@ -12,13 +12,13 @@ import random
 import sqlite3
 import time
 import urllib.request
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from dev.env import API_PORT, DB_PATH, WEBHOOK_SECRETS, apply_defaults
 
 PEOPLE = {101: "Dana", 102: "Marcus", 104: "Tomás", 106: "Yuki", 108: "Lena"}
 # chat id -> (type, title, bot, forum topic ids)
-TARGETS: Dict[int, Tuple[str, str, int, Tuple[int, ...]]] = {
+TARGETS: dict[int, tuple[str, str, int, tuple[int, ...]]] = {
     -400123001: ("group", "Support Team", 7001, ()),
     -1001000000002: ("supergroup", "Product Updates", 7001, ()),
     -1001000000003: ("supergroup", "Engineering Forum", 7001, (3, 5, 9)),
@@ -46,7 +46,7 @@ def newest_id(chat_id: int) -> int:
         return int(row[0])
 
 
-def post(bot_id: int, update: Dict[str, Any]) -> int:
+def post(bot_id: int, update: dict[str, Any]) -> int:
     request = urllib.request.Request(
         f"http://127.0.0.1:{API_PORT}/api/telegram/bots/{bot_id}/webhook",
         data=json.dumps(update).encode(),
@@ -69,13 +69,13 @@ def main() -> None:
     apply_defaults()
 
     update_id = int(time.time())
-    last: Optional[Dict[str, Any]] = None
+    last: dict[str, Any] | None = None
     sent = 0
     while args.count == 0 or sent < args.count:
         update_id += 1
         chat_id = random.choice(list(TARGETS))
         kind, title, bot_id, topics = TARGETS[chat_id]
-        chat: Dict[str, Any] = {"id": chat_id, "type": kind, "title": title}
+        chat: dict[str, Any] = {"id": chat_id, "type": kind, "title": title}
         if topics:
             chat["is_forum"] = True
 

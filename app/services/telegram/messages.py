@@ -1,6 +1,7 @@
 """Paging through the visible messages of a chat (API contract v2, section 4.4)."""
 
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import ColumnElement, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,9 +21,7 @@ from app.services.telegram.chats import get_message_options, serialize_message
 tm = TelegramMessage
 
 
-async def chat_is_forum(
-    db: AsyncSession, access: Access, chat_id: int
-) -> Optional[bool]:
+async def chat_is_forum(db: AsyncSession, access: Access, chat_id: int) -> bool | None:
     """``is_forum`` of the chat; None when the caller can see no message of it (404)."""
     row = (
         await db.execute(
@@ -38,7 +37,7 @@ async def chat_is_forum(
 
 async def attach_bot_ids(
     db: AsyncSession, access: Access, chat_id: int, message_ids: Sequence[int]
-) -> Dict[int, List[int]]:
+) -> dict[int, list[int]]:
     """Visible bots that logged each message (one grouped query)."""
     if not message_ids:
         return {}
@@ -51,7 +50,7 @@ async def attach_bot_ids(
             bot_condition(access, bm.bot_id),
         )
     )
-    out: Dict[int, List[int]] = {}
+    out: dict[int, list[int]] = {}
     for message_id, bot_id in rows.all():
         out.setdefault(int(message_id), []).append(int(bot_id))
 
@@ -59,8 +58,8 @@ async def attach_bot_ids(
 
 
 def scope_conditions(
-    access: Access, chat_id: int, is_forum: bool, thread_id: Optional[int]
-) -> List[ColumnElement[bool]]:
+    access: Access, chat_id: int, is_forum: bool, thread_id: int | None
+) -> list[ColumnElement[bool]]:
     conditions = [tm.chat_id == chat_id, visible_message(access, tm)]
     if thread_id is not None:
         conditions.append(thread_scope(is_forum, thread_id, tm))
@@ -79,7 +78,7 @@ async def _page(
     n: int,
     *,
     newest_first: bool,
-) -> Tuple[List[TelegramMessage], bool]:
+) -> tuple[list[TelegramMessage], bool]:
     """Up to ``n`` messages next to ``bound``, closest first, and whether more exist beyond."""
     if n <= 0:
         return [], await _any(db, [*conditions, bound])
@@ -101,18 +100,18 @@ async def fetch_window(
     access: Access,
     chat_id: int,
     is_forum: bool,
-    thread_id: Optional[int],
+    thread_id: int | None,
     *,
     limit: int,
-    before_id: Optional[int] = None,
-    after_id: Optional[int] = None,
-    around_id: Optional[int] = None,
-) -> Dict[str, Any]:
+    before_id: int | None = None,
+    after_id: int | None = None,
+    around_id: int | None = None,
+) -> dict[str, Any]:
     """``MessagesPage``: items oldest first, with exact ``has_more_older``/``has_more_newer``."""
     conditions = scope_conditions(access, chat_id, is_forum, thread_id)
 
-    older: List[TelegramMessage] = []
-    newer: List[TelegramMessage] = []
+    older: list[TelegramMessage] = []
+    newer: list[TelegramMessage] = []
     has_older = False
     has_newer = False
 
@@ -142,7 +141,7 @@ async def fetch_window(
     ordered = [*reversed(older), *newer]
     bots = await attach_bot_ids(db, access, chat_id, [m.id for m in ordered])
 
-    items: List[Dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
     for message in ordered:
         data = serialize_message(message)
         data["bot_ids"] = bots.get(message.id, [])
@@ -153,7 +152,7 @@ async def fetch_window(
 
 async def get_message(
     db: AsyncSession, access: Access, chat_id: int, message_id: int
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     row = (
         await db.execute(
             select(tm)

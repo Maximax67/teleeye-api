@@ -1,5 +1,5 @@
 import asyncio
-from typing import Any, Dict, Set, Tuple
+from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -16,7 +16,7 @@ BOT_A, BOT_B = 111, 222
 
 
 def msg(chat_id: int, message_id: int) -> Message:
-    data: Dict[str, Any] = {
+    data: dict[str, Any] = {
         "message_id": message_id,
         "date": 1_700_000_000 + message_id,
         "chat": {"id": chat_id, "type": "supergroup", "title": str(chat_id)},
@@ -26,7 +26,7 @@ def msg(chat_id: int, message_id: int) -> Message:
     return Message.de_json(data)
 
 
-async def _links(db: AsyncSession) -> Set[Tuple[int, int, int]]:
+async def _links(db: AsyncSession) -> set[tuple[int, int, int]]:
     rows = (await db.execute(select(BotMessage))).scalars()
     return {(r.bot_id, r.chat_id, r.message_id) for r in rows}
 

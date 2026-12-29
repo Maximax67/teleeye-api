@@ -53,6 +53,8 @@ interface ChatDto {                                          // [existing] + [ne
   bot_ids: number[];        // [new] visible bots (∩ `bots` filter ∩ allowed) that have messages in this chat
   can_send: boolean;        // [new] role allows sending AND send_bot_ids is non-empty
   send_bot_ids: number[];   // [new] subset of bot_ids the caller may send with
+  pinned_at: number | null; // [new] unix seconds (float) when the caller pinned it; null = not pinned
+  is_archived: boolean;     // [new] archived by the caller (§7)
 }
 
 interface MessageDto {       // = Bot API `Message` as produced by python-telegram-bot `to_dict()`, with:
@@ -127,16 +129,20 @@ interface ChatsSync { server_time: number; items: ChatDto[]; truncated: boolean 
 
 ### 4.1 `GET /telegram/chats` [changed]
 
-Query: `page` (≥1), `size` (default 50, ≤100), `bots`, `chat_types` (comma list), `search`.
+Query: `page` (≥1), `size` (default 50, ≤100), `bots`, `chat_types` (comma list), `search`,
+`archived` (`true` = only archived chats, `false` = leave them out, omitted = all) and
+`folder_id` (only the chats of that folder; 404 unless it is the caller's). See §7.
 
 - `search` escapes `%` and `_`; matches title/username/first_name/last_name (case-insensitive).
-- Returns `ChatsPage` with the **new** `ChatDto` fields. Order: newest `last_message.date` first.
+- Returns `ChatsPage` with the **new** `ChatDto` fields. Order: the caller's pinned chats (latest
+  pin first), then newest `last_message.date` first.
 
 ### 4.2 `GET /telegram/chats/sync?since=<unix seconds, float>&bots=` [new]
 
 Declared **before** `/{chat_id}`. Returns chats that changed after `since` — a visible message was linked
 to an allowed bot (`bot_messages.timestamp >= since`) **or** the message edit time `>= since`, **or** the
-caller's own read pointer changed — as full `ChatDto`s. `server_time` is the server's clock at query
+caller's own read pointer changed, **or** the caller pinned / archived it (either way) — as full
+`ChatDto`s. `server_time` is the server's clock at query
 start; the client calls next time with `since = server_time − 15` (overlap absorbs commit skew).
 `since` omitted ⇒ the newest 50 chats. Cap 200 items, then `truncated: true` (client refetches `/chats`).
 
@@ -222,3 +228,34 @@ All configurable through settings (env). Limiter key = verified JWT subject, fal
 - Failures while logging are logged (`logger.exception`) and rolled back, never silently swallowed.
 - Indexes: `bot_messages(chat_id, message_id)`, `bot_messages(timestamp)`, `telegram_messages(chat_id, id)`,
   `telegram_messages(chat_id, message_thread_id, id)`.
+
+## 7. Organising the chat list [new]
+
+Everything here is **private to the signed-in user** (synced across their devices) and never touches
+Telegram. All routes need authorization; only chats the caller can see are ever listed, and a chat
+the caller cannot see is 404 (or silently skipped where a list of ids is sent). Rate limit: the
+read limit of §5.
+
+| Endpoint                                        | Body                                                      | Result                                                                                                                                                            |
+| ----------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PATCH /telegram/chats/{chat_id}/preferences`   | `{ pinned?: boolean; archived?: boolean }` (at least one) | the `ChatDto`. Archiving also unpins unless `pinned` is sent too; pinning a pinned chat keeps its place. A new message does **not** unarchive.                    |
+| `POST /telegram/chats/mark-read`                | `{ chat_ids: number[] }` (1–200)                          | `{ items: ChatDto[] }`. Reads everything: every topic of a forum.                                                                                                 |
+| `GET /telegram/chats/summary?bots=`             |                                                           | `{ unread: { chat_id, unread_count, is_archived }[]; archived_count: number }` for badges (the chat list is paginated). Never-opened chats are not "unread" (§3). |
+| `GET /telegram/folders`                         |                                                           | `{ folders: FolderDto[]; max_folders: 20; max_chats: 200 }` in the user's order                                                                                   |
+| `POST /telegram/folders`                        | `{ name: string /*1..32*/; chat_ids?: number[] }`         | 201 `FolderDto` (409 at 20 folders or above 200 chats)                                                                                                            |
+| `PATCH /telegram/folders/{id}`                  | `{ name?: string; chat_ids?: number[] }`                  | `FolderDto`; `chat_ids` replaces the folder's chats (409 above 200)                                                                                               |
+| `DELETE /telegram/folders/{id}`                 |                                                           | 204; the chats stay                                                                                                                                               |
+| `PUT /telegram/folders/{id}/chats/{chat_id}`    |                                                           | `FolderDto` (idempotent; 409 when full)                                                                                                                           |
+| `DELETE /telegram/folders/{id}/chats/{chat_id}` |                                                           | `FolderDto`                                                                                                                                                       |
+| `PUT /telegram/folders/order`                   | `{ ids: number[] }` (every folder once)                   | same as `GET /telegram/folders`                                                                                                                                   |
+
+```ts
+interface FolderDto {
+  id: number;
+  name: string;
+  chat_ids: number[]; // only chats visible to the caller
+}
+```
+
+A folder lists whatever was put in it, archived chats included. The limits are the settings
+`MAX_USER_FOLDERS` (20) and `MAX_FOLDER_CHATS` (200).

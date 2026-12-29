@@ -1,6 +1,7 @@
 import re
-from typing import List, Optional, Annotated
 from datetime import datetime
+from typing import Annotated
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -10,9 +11,9 @@ from pydantic import (
     model_validator,
 )
 
-from app.core.settings import settings
-from app.core.enums import UserRole
 from app.core.constants import PASSWORD_REGEX, USERNAME_REGEX
+from app.core.enums import UserRole
+from app.core.settings import settings
 from app.db.models.user import User
 
 
@@ -22,11 +23,11 @@ class RegisterRequest(BaseModel):
     password: Annotated[str, Field(min_length=8, max_length=32)]
 
     @field_validator("username", mode="before")
-    def strip_whitespace(cls: "RegisterRequest", v: Optional[str]) -> Optional[str]:
+    def strip_whitespace(cls: "RegisterRequest", v: str | None) -> str | None:
         return v.strip() if isinstance(v, str) else v
 
     @field_validator("username")
-    def validate_username(cls: "RegisterRequest", v: Optional[str]) -> str:
+    def validate_username(cls: "RegisterRequest", v: str | None) -> str:
         if not v or not re.fullmatch(USERNAME_REGEX, v):
             raise ValueError("Invalid format")
 
@@ -44,16 +45,16 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: Optional[EmailStr] = None
-    username: Optional[Annotated[str, Field(min_length=4, max_length=16)]] = None
+    email: EmailStr | None = None
+    username: Annotated[str, Field(min_length=4, max_length=16)] | None = None
     password: Annotated[str, Field(min_length=8, max_length=32)]
 
     @field_validator("username", mode="before")
-    def strip_whitespace(cls: "LoginRequest", v: Optional[str]) -> Optional[str]:
+    def strip_whitespace(cls: "LoginRequest", v: str | None) -> str | None:
         return v.strip() if isinstance(v, str) else v
 
     @field_validator("username")
-    def validate_username(cls: "LoginRequest", v: Optional[str]) -> Optional[str]:
+    def validate_username(cls: "LoginRequest", v: str | None) -> str | None:
         if v and not re.fullmatch(USERNAME_REGEX, v):
             raise ValueError("Invalid format")
 
@@ -118,14 +119,14 @@ class EmailVerifyRequest(BaseModel):
 
 class SessionInfo(BaseModel):
     id: int
-    name: Optional[str] = None
+    name: str | None = None
     created_at: datetime
     updated_at: datetime
     is_current: bool
 
 
 class SessionListResponse(BaseModel):
-    sessions: List[SessionInfo]
+    sessions: list[SessionInfo]
     limit: int
 
 

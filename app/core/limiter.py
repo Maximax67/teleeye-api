@@ -1,4 +1,4 @@
-from typing import Callable
+from collections.abc import Callable
 
 from slowapi import Limiter
 from slowapi.util import get_remote_address
@@ -24,7 +24,7 @@ def user_or_ip_key(request: Request) -> str:
 
         try:
             subject = decode_jwt_token(token.strip()).get("sub")
-        except Exception:
+        except Exception:  # noqa: BLE001 - a rate-limit key must never fail the request
             subject = None
 
         if subject is not None:
